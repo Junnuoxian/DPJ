@@ -2,6 +2,10 @@
 
 #include <inttypes.h>
 
+#include "mqtt_codec.h"
+
+#define MQTT_SAMPLE_PAYLOAD_CAPACITY 256U
+
 static int topic_is_valid_for_publish(const char *topic) {
     const unsigned char *character = (const unsigned char *)topic;
 
@@ -43,9 +47,10 @@ demo_status_t mqtt_sink_file_open(mqtt_sink_t *sink, const char *path) {
     return DEMO_STATUS_OK;
 }
 
-demo_status_t mqtt_sink_publish(mqtt_sink_t *sink, const char *topic,
-                                uint8_t qos, const char *payload,
-                                uint32_t sequence) {
+static demo_status_t mqtt_sink_publish_payload(mqtt_sink_t *sink,
+                                               const char *topic, uint8_t qos,
+                                               const char *payload,
+                                               uint32_t sequence) {
     demo_status_t status;
 
     if (sink == NULL || topic == NULL || payload == NULL ||
@@ -74,6 +79,18 @@ demo_status_t mqtt_sink_publish(mqtt_sink_t *sink, const char *topic,
     }
     sink->published_messages++;
     return DEMO_STATUS_OK;
+}
+
+demo_status_t mqtt_sink_publish_sample(mqtt_sink_t *sink, const char *topic,
+                                       uint8_t qos,
+                                       const sensor_sample_t *sample) {
+    char payload[MQTT_SAMPLE_PAYLOAD_CAPACITY];
+    demo_status_t status = mqtt_build_payload(sample, payload, sizeof(payload),
+                                              &(size_t){0U});
+
+    if (status != DEMO_STATUS_OK) return status;
+    return mqtt_sink_publish_payload(sink, topic, qos, payload,
+                                     sample->sequence);
 }
 
 void mqtt_sink_close(mqtt_sink_t *sink) {

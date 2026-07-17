@@ -5,6 +5,7 @@
 #include <stdio.h>
 
 #include "demo_status.h"
+#include "sensor_sample.h"
 
 typedef struct mqtt_sink {
     FILE *file;
@@ -20,10 +21,9 @@ typedef struct mqtt_sink {
 #define MQTT_SINK_INITIALIZER { NULL, 0U }
 
 demo_status_t mqtt_sink_file_open(mqtt_sink_t *sink, const char *path);
-/* payload must be the canonical object produced by mqtt_build_payload. */
-demo_status_t mqtt_sink_publish(mqtt_sink_t *sink, const char *topic,
-                                uint8_t qos, const char *payload,
-                                uint32_t sequence);
+demo_status_t mqtt_sink_publish_sample(mqtt_sink_t *sink, const char *topic,
+                                       uint8_t qos,
+                                       const sensor_sample_t *sample);
 void mqtt_sink_close(mqtt_sink_t *sink);
 
 #endif

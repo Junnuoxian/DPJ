@@ -108,43 +108,41 @@ static int test_payload_is_the_canonical_sample_json(void) {
 static int test_outbox_writes_an_exact_flushed_qos1_line(void) {
     static const char path[] = "test_mqtt_outbox.jsonl";
     static const char topic[] = "/system/device/QSYJC-B-06/SN001/adc/post/bin";
-    static const char payload[] =
-        "{\"timestamp\":1735689600000,\"sequence\":42,\"validChannels\":63,"
-        "\"values\":[123,-456,32767,-32768,0,42],\"quality\":0}";
     static const char expected[] =
         "{\"sequence\":42,\"qos\":1,\"topic\":\"/system/device/QSYJC-B-06/SN001/adc/post/bin\","
         "\"payload\":{\"timestamp\":1735689600000,\"sequence\":42,\"validChannels\":63,"
         "\"values\":[123,-456,32767,-32768,0,42],\"quality\":0}}\n";
     mqtt_sink_t sink = MQTT_SINK_INITIALIZER;
+    sensor_sample_t sample = canonical_sample();
     char actual[sizeof(expected)];
 
     TEST_ASSERT_EQ_INT(DEMO_STATUS_DISABLED,
-                       mqtt_sink_publish(&sink, topic, 1U, payload, 42U));
+                       mqtt_sink_publish_sample(&sink, topic, 1U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_file_open(&sink, path));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
                        mqtt_sink_file_open(&sink, path));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       mqtt_sink_publish(&sink, topic, 0U, payload, 42U));
+                       mqtt_sink_publish_sample(&sink, topic, 0U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       mqtt_sink_publish(&sink, topic, 2U, payload, 42U));
+                       mqtt_sink_publish_sample(&sink, topic, 2U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       mqtt_sink_publish(&sink, "", 1U, payload, 42U));
+                       mqtt_sink_publish_sample(&sink, "", 1U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       mqtt_sink_publish(&sink, "bad\"topic", 1U, payload, 42U));
+                       mqtt_sink_publish_sample(&sink, "bad\"topic", 1U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       mqtt_sink_publish(&sink, "bad/+", 1U, payload, 42U));
+                       mqtt_sink_publish_sample(&sink, "bad/+", 1U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       mqtt_sink_publish(&sink, "bad/#", 1U, payload, 42U));
+                       mqtt_sink_publish_sample(&sink, "bad/#", 1U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       mqtt_sink_publish(&sink, topic, 1U, "", 42U));
+                       mqtt_sink_publish_sample(&sink, "bad\ntopic", 1U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
-                       mqtt_sink_publish(&sink, topic, 1U, payload, 42U));
+                       mqtt_sink_publish_sample(&sink, topic, 1U, &sample));
     TEST_ASSERT_EQ_INT(1U, sink.published_messages);
     TEST_ASSERT_EQ_INT(0, read_text(path, actual, sizeof(actual)));
     TEST_ASSERT_EQ_STR(expected, actual);
     mqtt_sink_close(&sink);
     TEST_ASSERT_EQ_INT(DEMO_STATUS_DISABLED,
-                       mqtt_sink_publish(&sink, topic, 1U, payload, 42U));
+                       mqtt_sink_publish_sample(&sink, topic, 1U, &sample));
     mqtt_sink_close(&sink);
     TEST_ASSERT_EQ_INT(0, remove(path));
     return 0;
@@ -153,16 +151,19 @@ static int test_outbox_writes_an_exact_flushed_qos1_line(void) {
 static int test_sink_lifecycle_requires_safe_initializer(void) {
     static const char path[] = "test_mqtt_lifecycle.jsonl";
     mqtt_sink_t sink = MQTT_SINK_INITIALIZER;
+    sensor_sample_t sample = canonical_sample();
 
     mqtt_sink_close(NULL);
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT, mqtt_sink_file_open(NULL, path));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT, mqtt_sink_file_open(&sink, NULL));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       mqtt_sink_publish(NULL, "topic", 1U, "{}", 1U));
+                       mqtt_sink_publish_sample(NULL, "topic", 1U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       mqtt_sink_publish(&sink, NULL, 1U, "{}", 1U));
+                       mqtt_sink_publish_sample(&sink, NULL, 1U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       mqtt_sink_publish(&sink, "topic", 1U, NULL, 1U));
+                       mqtt_sink_publish_sample(&sink, "bad\\topic", 1U, &sample));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
+                       mqtt_sink_publish_sample(&sink, "topic", 1U, NULL));
     mqtt_sink_close(&sink);
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_file_open(&sink, path));
     mqtt_sink_close(&sink);
