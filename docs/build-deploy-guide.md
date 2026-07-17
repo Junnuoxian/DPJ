@@ -89,15 +89,20 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
    ```
 
    `<Forlinx-SDK-environment-script>` 是明确占位符，不是已确认文件名。加载后记录 compiler、sysroot 和 CMake 可见环境变量。
-3. **配置 CMake toolchain file**：由已核对的 compiler/sysroot 生成 `<toolchain-file>`，再执行：
+3. **配置 CMake toolchain file**：由已核对的 compiler/sysroot 生成 `<toolchain-file>`，先只配置和构建：
 
    ```sh
    cmake -S . -B build/arm64 -DCMAKE_TOOLCHAIN_FILE=<toolchain-file> -DCMAKE_BUILD_TYPE=Release
    cmake --build build/arm64
+   ```
+
+   交叉构建出的测试可执行文件是 AArch64，x86 Windows/Linux host 不能无条件直接运行。**Run host ctest only when CMAKE_CROSSCOMPILING_EMULATOR/QEMU is configured.** 仅当 toolchain/CMake 已显式配置并验证 `CMAKE_CROSSCOMPILING_EMULATOR` 所指向的 QEMU 时，才在 host 执行：
+
+   ```sh
    ctest --test-dir build/arm64 --output-on-failure
    ```
 
-   先检查 `build/arm64/okmx8mm-demo` 的 AArch64 架构和动态依赖；当前未执行，不声称该命令已通过。
+   **Otherwise run applicable tests on the target board after authorization.** 如果没有已验证的 QEMU/emulator，则不在 x86 host 运行上述 `ctest`；应在获得授权后，把适用的 AArch64 测试复制到目标板执行并保存证据。先检查 `build/arm64/okmx8mm-demo` 的 AArch64 架构和动态依赖；当前两种路径均未执行，不声称已通过。
 4. **复制 binary 和配置**：选择已授权的传输方式，把 `build/arm64/okmx8mm-demo` 和一份不含真实凭据的 `config/demo.ini` 样例复制到板上临时目录。板卡 host/user 尚未提供，所以本文不给出虚构 `scp` 凭据。
 5. **先前台验证，后安装 systemd**：确认配置、TF 挂载点、设备权限和日志后，再根据现场实际安装目录生成 service。以下只是占位模板，尚未安装：
 

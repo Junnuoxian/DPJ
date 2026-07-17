@@ -76,6 +76,11 @@ foreach ($documentPath in $documentPaths) {
 }
 
 Require-Literal $documents['README.md'] '.\scripts\run-demo.ps1 -Cycles 5' 'README.md'
+Require-Literal $documents['README.md'] 'Current runtime does not automatically call storage_enforce_space().' 'README.md'
+
+$buildGuidePath = 'docs/build-deploy-guide.md'
+Require-Literal $documents[$buildGuidePath] 'Run host ctest only when CMAKE_CROSSCOMPILING_EMULATOR/QEMU is configured.' $buildGuidePath
+Require-Literal $documents[$buildGuidePath] 'Otherwise run applicable tests on the target board after authorization.' $buildGuidePath
 
 $protocolPath = 'docs/protocol-guide.md'
 foreach ($term in @(
@@ -100,6 +105,9 @@ $boardHeading = '## Linux/' + [string]::Concat([char[]]@(
 ))
 Require-Literal $documents[$acceptancePath] $windowsHeading $acceptancePath
 Require-Literal $documents[$acceptancePath] $boardHeading $acceptancePath
+Require-Literal $documents[$acceptancePath] 'DEMO_STATUS_FORMAT_ERROR' $acceptancePath
+Require-Literal $documents[$acceptancePath] 'numeric overflow' $acceptancePath
+Require-Literal $documents[$acceptancePath] 'noncanonical numeric field' $acceptancePath
 
 if ($errors.Count -gt 0) {
     foreach ($checkError in $errors) {

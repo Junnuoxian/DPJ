@@ -12,7 +12,7 @@
 - [x] **5/5/10 主流程证据**：`.\scripts\run-demo.ps1 -Cycles 5` 报告 `acquired=5 stored=5 mqtt_published=5 can_frames_sent=10`，三个 error 计数为 0。
 - [x] **字节 codec**：`test_can_codec` 锁定 `0x300/0x301`、DLC 8、signed int16 big-endian、负数补码、保留字节和未启用 `0x400` type `0..2`。
 - [x] **Canonical JSON/MQTT**：`test_storage` 与 `test_mqtt_codec` 锁定 JSON 字段/顺序、Topic 安全、QoS 1 和立即 flush 的 outbox 行。
-- [x] **游标损坏**：`test_storage` 验证原子替换、CRC32、截断/多行/数字越界损坏均返回 `DEMO_STATUS_CRC_ERROR`，且失败时不篡改调用者输出。
+- [x] **游标完整性与格式**：`test_storage` 验证原子替换和分层错误语义。截断、多行/包络结构破坏或 `cursor_crc32` 校验不匹配属于完整性失败，返回 `DEMO_STATUS_CRC_ERROR`；如果整体 checksum 正确，但字段是数字溢出（numeric overflow）或非 canonical 数值字段（noncanonical numeric field，例如超宽 hex 或尾随字符），返回 `DEMO_STATUS_FORMAT_ERROR`。两类失败都不篡改调用者输出。
 - [x] **模块注册表**：`test_module_registry` 验证 9 个保留模块顺序固定，四个生命周期函数都返回 `DEMO_STATUS_DISABLED`。
 - [x] **错误隔离**：`test_app_runtime` 验证 MQTT 失败不阻塞 CAN，CAN 失败不阻塞 storage/MQTT，storage 失败时不伪造外部输出。
 - [x] **交付检查**：`.\scripts\check-deliverables.ps1` 检查 16 个模块目录、7 份非空文档和必需协议/接线文本，预期输出为 `Deliverable check passed: 16 modules, 7 documents.`

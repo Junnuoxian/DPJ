@@ -59,7 +59,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 | `sampling` | `publish_interval_ms` | 不小于采样周期且不大于 `3600000`，样例为 `10000`；当前 runtime 尚未用它做汇总调度 |
 | `sampling` | `mock_seed` | 非 0；相同 seed 产生可重现序列 |
 | `storage` | `storage_root` | 非空；相对路径以当前工作目录为基准 |
-| `storage` | `storage_min_free_bytes` | 剩余空间清理阈值，样例为 8 GiB |
+| `storage` | `storage_min_free_bytes` | 传给 `storage_enforce_space()` 的剩余空间清理阈值，样例为 8 GiB。Current runtime does not automatically call storage_enforce_space(). 当前 runtime 不会自动调用该函数；要启用自动清理，必须在调度流程中显式调用/集成并补充测试 |
 | `mqtt` | `mqtt_broker`, `mqtt_username`, `mqtt_password` | 当前文件 sink 不连网；不要提交真实凭据 |
 | `mqtt` | `mqtt_qos` | 只接受 `1` |
 | `can` | `can_bitrate` | 只接受 `250000` 或 `500000`；当前文件 sink 不配置总线 |
