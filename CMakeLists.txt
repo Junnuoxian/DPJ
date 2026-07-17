@@ -48,3 +48,15 @@ add_executable(test_can_codec
 target_include_directories(test_can_codec PRIVATE include modules/can modules/util tests)
 demo_enable_warnings(test_can_codec)
 add_test(NAME can_codec COMMAND test_can_codec)
+
+add_executable(test_storage
+    tests/test_storage.c
+    modules/storage/storage.c
+    modules/util/sample_json.c
+    modules/util/fs_utils.c
+    modules/util/crc32.c
+    modules/util/time_utils.c)
+target_include_directories(test_storage PRIVATE
+    include src modules/storage modules/util tests)
+demo_enable_warnings(test_storage)
+add_test(NAME storage COMMAND test_storage)
