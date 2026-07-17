@@ -88,7 +88,7 @@ int app_cli_run(int argc, char *argv[], FILE *output, FILE *error_output) {
         (void)fprintf(error_output, "initialization failed: status %d\n", (int)status);
         return 3;
     }
-    status = app_runtime_run_cycles(&runtime, options.cycles, NULL, NULL);
+    status = app_runtime_run_cycles(&runtime, options.cycles);
     if (status != DEMO_STATUS_OK) {
         (void)fprintf(error_output, "runtime failed: status %d\n", (int)status);
         (void)app_runtime_close(&runtime);

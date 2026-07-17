@@ -14,12 +14,15 @@
 #include "app_config.h"
 #include "app_cli.h"
 #include "app_runtime.h"
+#include "app_runtime_internal.h"
 #include "test_harness.h"
 
 #define TEST_ROOT "test-output/runtime"
 #define TEST_SAMPLE_PATH TEST_ROOT "/20250101/samples.jsonl"
 #define TEST_MQTT_PATH TEST_ROOT "/mqtt-outbox.jsonl"
 #define TEST_CAN_PATH TEST_ROOT "/can-trace.log"
+#define CLI_ROOT "test-output/runtime-cli"
+#define CLI_CONFIG_PATH "test-output/runtime-cli.ini"
 
 typedef struct injected_outputs {
     char calls[128];
@@ -27,13 +30,11 @@ typedef struct injected_outputs {
     int fail_storage;
     int fail_mqtt;
     int fail_can;
+    int64_t now_ms;
+    uint32_t now_calls;
+    uint32_t sleep_calls;
+    uint64_t slept_ms;
 } injected_outputs_t;
-
-typedef struct injected_clock {
-    int64_t next_ms;
-    int64_t step_ms;
-    uint32_t calls;
-} injected_clock_t;
 
 static int make_directory(const char *path) {
 #ifdef _WIN32
@@ -108,6 +109,35 @@ static int reset_root(void) {
     return 0;
 }
 
+static int remove_empty_directory(const char *path) {
+#ifdef _WIN32
+    return RemoveDirectoryA(path) != 0 ? 0 : 1;
+#else
+    return rmdir(path) == 0 ? 0 : 1;
+#endif
+}
+
+static int path_exists(const char *path) {
+#ifdef _WIN32
+    return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+#else
+    struct stat details;
+    return stat(path, &details) == 0;
+#endif
+}
+
+static int write_text(const char *path, const char *contents) {
+    FILE *file = fopen(path, "wb");
+    size_t length = strlen(contents);
+    int failed;
+
+    if (file == NULL) return 1;
+    failed = fwrite(contents, 1U, length, file) != length;
+    if (fflush(file) != 0) failed = 1;
+    if (fclose(file) != 0) failed = 1;
+    return failed;
+}
+
 static int read_text(const char *path, char *output, size_t capacity) {
     FILE *file;
     size_t count;
@@ -123,6 +153,59 @@ static int read_text(const char *path, char *output, size_t capacity) {
     if (read_error != 0 || close_result != 0) return 1;
     output[count] = '\0';
     return 0;
+}
+
+static int read_stream(FILE *stream, char *output, size_t capacity) {
+    size_t count;
+
+    if (stream == NULL || capacity == 0U || fflush(stream) != 0 ||
+        fseek(stream, 0L, SEEK_SET) != 0) {
+        return 1;
+    }
+    count = fread(output, 1U, capacity - 1U, stream);
+    if (ferror(stream) != 0) return 1;
+    output[count] = '\0';
+    return 0;
+}
+
+static int sample_file_exists_under(const char *root) {
+#ifdef _WIN32
+    WIN32_FIND_DATAA entry;
+    HANDLE search;
+    char pattern[512];
+    char path[512];
+
+    if (snprintf(pattern, sizeof(pattern), "%s/*", root) < 0) return 0;
+    search = FindFirstFileA(pattern, &entry);
+    if (search == INVALID_HANDLE_VALUE) return 0;
+    do {
+        if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0U &&
+            strcmp(entry.cFileName, ".") != 0 &&
+            strcmp(entry.cFileName, "..") != 0 &&
+            snprintf(path, sizeof(path), "%s/%s/samples.jsonl", root,
+                     entry.cFileName) > 0 && path_exists(path)) {
+            (void)FindClose(search);
+            return 1;
+        }
+    } while (FindNextFileA(search, &entry) != 0);
+    (void)FindClose(search);
+    return 0;
+#else
+    DIR *directory = opendir(root);
+    struct dirent *entry;
+    char path[512];
+
+    if (directory == NULL) return 0;
+    while ((entry = readdir(directory)) != NULL) {
+        if (snprintf(path, sizeof(path), "%s/%s/samples.jsonl", root,
+                     entry->d_name) > 0 && path_exists(path)) {
+            (void)closedir(directory);
+            return 1;
+        }
+    }
+    (void)closedir(directory);
+    return 0;
+#endif
 }
 
 static size_t count_lines(const char *text) {
@@ -184,12 +267,17 @@ static demo_status_t injected_can_send(void *context, can_sink_t *can,
 }
 
 static int64_t injected_now(void *context) {
-    injected_clock_t *clock = context;
-    int64_t result = clock->next_ms;
+    injected_outputs_t *outputs = context;
 
-    clock->next_ms += clock->step_ms;
-    clock->calls++;
-    return result;
+    outputs->now_calls++;
+    return outputs->now_ms;
+}
+
+static void injected_sleep(void *context, uint32_t milliseconds) {
+    injected_outputs_t *outputs = context;
+
+    outputs->sleep_calls++;
+    outputs->slept_ms += milliseconds;
 }
 
 static app_config_t test_config(void) {
@@ -202,13 +290,15 @@ static app_config_t test_config(void) {
     return config;
 }
 
-static app_runtime_output_operations_t injected_operations(injected_outputs_t *outputs) {
-    app_runtime_output_operations_t operations;
+static app_runtime_ops_t injected_operations(injected_outputs_t *outputs) {
+    app_runtime_ops_t operations;
 
     operations.context = outputs;
     operations.storage_append = injected_storage_append;
     operations.mqtt_publish_sample = injected_mqtt_publish;
     operations.can_send = injected_can_send;
+    operations.now_ms = injected_now;
+    operations.sleep_ms = injected_sleep;
     return operations;
 }
 
@@ -231,21 +321,24 @@ static int test_five_cycles_persist_publish_and_send_in_order(void) {
     app_config_t config = test_config();
     app_runtime_t runtime = APP_RUNTIME_INITIALIZER;
     injected_outputs_t outputs = {0};
-    app_runtime_output_operations_t operations = injected_operations(&outputs);
-    injected_clock_t clock = {1735689600000LL, 20LL, 0U};
+    app_runtime_ops_t operations;
     char samples[2048];
     char mqtt[4096];
     char can[4096];
 
+    outputs.now_ms = 1735689600000LL;
+    operations = injected_operations(&outputs);
     TEST_ASSERT_EQ_INT(0, reset_root());
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_open(&runtime, &config));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
                        app_runtime_open(&runtime, &config));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
-                       app_runtime_set_output_operations(&runtime, &operations));
+                       app_runtime_set_ops(&runtime, &operations));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
-                       app_runtime_run_cycles(&runtime, 5U, injected_now, &clock));
-    TEST_ASSERT_EQ_INT(5U, clock.calls);
+                       app_runtime_run_cycles(&runtime, 5U));
+    TEST_ASSERT_EQ_INT(1U, outputs.now_calls);
+    TEST_ASSERT_EQ_INT(4U, outputs.sleep_calls);
+    TEST_ASSERT_EQ_INT(80U, outputs.slept_ms);
     TEST_ASSERT_EQ_STR("SMCCSMCCSMCCSMCCSMCC", outputs.calls);
     TEST_ASSERT_EQ_INT(0, assert_stats(&runtime.stats, 5U, 5U, 5U, 10U,
                                        0U, 0U, 0U));
@@ -282,14 +375,14 @@ static int test_mqtt_failure_does_not_block_can(void) {
     app_config_t config = test_config();
     app_runtime_t runtime = APP_RUNTIME_INITIALIZER;
     injected_outputs_t outputs = {0};
-    app_runtime_output_operations_t operations;
+    app_runtime_ops_t operations;
 
     TEST_ASSERT_EQ_INT(0, reset_root());
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_open(&runtime, &config));
     outputs.fail_mqtt = 1;
     operations = injected_operations(&outputs);
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
-                       app_runtime_set_output_operations(&runtime, &operations));
+                       app_runtime_set_ops(&runtime, &operations));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
                        app_runtime_process_one(&runtime, 1735689600000LL));
     TEST_ASSERT_EQ_STR("SMCC", outputs.calls);
@@ -303,14 +396,14 @@ static int test_can_failure_does_not_block_storage_or_mqtt(void) {
     app_config_t config = test_config();
     app_runtime_t runtime = APP_RUNTIME_INITIALIZER;
     injected_outputs_t outputs = {0};
-    app_runtime_output_operations_t operations;
+    app_runtime_ops_t operations;
 
     TEST_ASSERT_EQ_INT(0, reset_root());
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_open(&runtime, &config));
     outputs.fail_can = 1;
     operations = injected_operations(&outputs);
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
-                       app_runtime_set_output_operations(&runtime, &operations));
+                       app_runtime_set_ops(&runtime, &operations));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
                        app_runtime_process_one(&runtime, 1735689600000LL));
     TEST_ASSERT_EQ_STR("SMCC", outputs.calls);
@@ -324,14 +417,14 @@ static int test_storage_failure_skips_both_external_outputs(void) {
     app_config_t config = test_config();
     app_runtime_t runtime = APP_RUNTIME_INITIALIZER;
     injected_outputs_t outputs = {0};
-    app_runtime_output_operations_t operations;
+    app_runtime_ops_t operations;
 
     TEST_ASSERT_EQ_INT(0, reset_root());
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_open(&runtime, &config));
     outputs.fail_storage = 1;
     operations = injected_operations(&outputs);
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
-                       app_runtime_set_output_operations(&runtime, &operations));
+                       app_runtime_set_ops(&runtime, &operations));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_IO_ERROR,
                        app_runtime_process_one(&runtime, 1735689600000LL));
     TEST_ASSERT_EQ_STR("S", outputs.calls);
@@ -341,22 +434,67 @@ static int test_storage_failure_skips_both_external_outputs(void) {
     return 0;
 }
 
-static int test_cycles_and_output_operations_are_bounded(void) {
+static int test_cycles_and_internal_operations_are_bounded(void) {
     app_config_t config = test_config();
     app_runtime_t runtime = APP_RUNTIME_INITIALIZER;
-    app_runtime_output_operations_t invalid_operations = {0};
-    injected_clock_t clock = {1735689600000LL, 20LL, 0U};
+    app_runtime_ops_t invalid_operations = {0};
 
     TEST_ASSERT_EQ_INT(0, reset_root());
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_open(&runtime, &config));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       app_runtime_run_cycles(&runtime, 0U, injected_now, &clock));
+                       app_runtime_run_cycles(&runtime, 0U));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       app_runtime_run_cycles(&runtime, 100001U, injected_now, &clock));
-    TEST_ASSERT_EQ_INT(0U, clock.calls);
+                       app_runtime_run_cycles(&runtime, 100001U));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
-                       app_runtime_set_output_operations(&runtime,
-                                                         &invalid_operations));
+                       app_runtime_set_ops(&runtime, &invalid_operations));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_close(&runtime));
+    return 0;
+}
+
+static int test_timestamp_overflow_is_rejected_before_processing(void) {
+    app_config_t config = test_config();
+    app_runtime_t runtime = APP_RUNTIME_INITIALIZER;
+    injected_outputs_t outputs = {0};
+    app_runtime_ops_t operations;
+
+    config.sample_interval_ms = 60000U;
+    config.publish_interval_ms = 60000U;
+    outputs.now_ms = INT64_MAX - 1000LL;
+    operations = injected_operations(&outputs);
+    TEST_ASSERT_EQ_INT(0, reset_root());
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_open(&runtime, &config));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_set_ops(&runtime, &operations));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_CAPACITY_ERROR,
+                       app_runtime_run_cycles(&runtime, 2U));
+    TEST_ASSERT_EQ_INT(1U, outputs.now_calls);
+    TEST_ASSERT_EQ_INT(0U, outputs.sleep_calls);
+    TEST_ASSERT_EQ_INT(0, assert_stats(&runtime.stats, 0U, 0U, 0U, 0U,
+                                       0U, 0U, 0U));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_close(&runtime));
+    return 0;
+}
+
+static int test_partial_open_failures_release_real_file_resources(void) {
+    app_config_t config = test_config();
+    app_runtime_t runtime = APP_RUNTIME_INITIALIZER;
+
+    TEST_ASSERT_EQ_INT(0, reset_root());
+    TEST_ASSERT_TRUE(make_directory(TEST_ROOT));
+    TEST_ASSERT_TRUE(make_directory(TEST_MQTT_PATH));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_IO_ERROR, app_runtime_open(&runtime, &config));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_close(&runtime));
+    TEST_ASSERT_EQ_INT(0, remove_empty_directory(TEST_MQTT_PATH));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_open(&runtime, &config));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_close(&runtime));
+
+    TEST_ASSERT_EQ_INT(0, reset_root());
+    TEST_ASSERT_TRUE(make_directory(TEST_ROOT));
+    TEST_ASSERT_TRUE(make_directory(TEST_CAN_PATH));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_IO_ERROR, app_runtime_open(&runtime, &config));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_close(&runtime));
+    TEST_ASSERT_EQ_INT(0, remove(TEST_MQTT_PATH));
+    TEST_ASSERT_EQ_INT(0, remove_empty_directory(TEST_CAN_PATH));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_open(&runtime, &config));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, app_runtime_close(&runtime));
     return 0;
 }
@@ -392,13 +530,51 @@ static int test_cli_accepts_only_help_or_complete_bounded_options(void) {
     return 0;
 }
 
+static int test_cli_valid_run_prints_all_counters_and_uses_configured_root(void) {
+    static const char config_text[] =
+        "serial_number=CLI001\n"
+        "sample_interval_ms=1\n"
+        "publish_interval_ms=1\n"
+        "storage_root=" CLI_ROOT "\n"
+        "storage_min_free_bytes=0\n";
+    static const char expected_summary[] =
+        "acquired=1 stored=1 mqtt_published=1 can_frames_sent=2 "
+        "storage_errors=0 mqtt_errors=0 can_errors=0\n";
+    char *arguments[] = {"okmx8mm-demo.exe", "--config", CLI_CONFIG_PATH,
+                         "--cycles", "1"};
+    char summary[256];
+    FILE *output;
+    FILE *error;
+
+    TEST_ASSERT_EQ_INT(0, remove_tree(CLI_ROOT));
+    (void)remove(CLI_CONFIG_PATH);
+    TEST_ASSERT_TRUE(make_directory("test-output"));
+    TEST_ASSERT_EQ_INT(0, write_text(CLI_CONFIG_PATH, config_text));
+    output = tmpfile();
+    error = tmpfile();
+    TEST_ASSERT_TRUE(output != NULL);
+    TEST_ASSERT_TRUE(error != NULL);
+    TEST_ASSERT_EQ_INT(0, app_cli_run(5, arguments, output, error));
+    TEST_ASSERT_EQ_INT(0, read_stream(output, summary, sizeof(summary)));
+    TEST_ASSERT_EQ_STR(expected_summary, summary);
+    TEST_ASSERT_TRUE(path_exists(CLI_ROOT "/mqtt-outbox.jsonl"));
+    TEST_ASSERT_TRUE(path_exists(CLI_ROOT "/can-trace.log"));
+    TEST_ASSERT_TRUE(sample_file_exists_under(CLI_ROOT));
+    TEST_ASSERT_EQ_INT(0, fclose(output));
+    TEST_ASSERT_EQ_INT(0, fclose(error));
+    return 0;
+}
+
 int main(void) {
     TEST_RUN(test_five_cycles_persist_publish_and_send_in_order);
     TEST_RUN(test_mqtt_failure_does_not_block_can);
     TEST_RUN(test_can_failure_does_not_block_storage_or_mqtt);
     TEST_RUN(test_storage_failure_skips_both_external_outputs);
-    TEST_RUN(test_cycles_and_output_operations_are_bounded);
+    TEST_RUN(test_cycles_and_internal_operations_are_bounded);
+    TEST_RUN(test_timestamp_overflow_is_rejected_before_processing);
+    TEST_RUN(test_partial_open_failures_release_real_file_resources);
     TEST_RUN(test_cli_accepts_only_help_or_complete_bounded_options);
+    TEST_RUN(test_cli_valid_run_prints_all_counters_and_uses_configured_root);
     puts("test_app_runtime: PASS");
     return 0;
 }

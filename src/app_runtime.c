@@ -1,8 +1,19 @@
-#include "app_runtime.h"
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
 
+#include "app_runtime_internal.h"
+
+#include <errno.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
+#ifndef _WIN32
+#include <time.h>
+#else
+#include <windows.h>
+#endif
 
 #include "can_codec.h"
 #include "mqtt_codec.h"
@@ -31,11 +42,36 @@ static demo_status_t default_can_send(void *context, can_sink_t *can,
     return can_sink_send(can, sequence, frame);
 }
 
-static void set_default_outputs(app_runtime_t *runtime) {
-    runtime->outputs.context = NULL;
-    runtime->outputs.storage_append = default_storage_append;
-    runtime->outputs.mqtt_publish_sample = default_mqtt_publish_sample;
-    runtime->outputs.can_send = default_can_send;
+static int64_t default_now_ms(void *context) {
+    (void)context;
+    return demo_time_now_ms();
+}
+
+static void default_sleep_ms(void *context, uint32_t milliseconds) {
+    (void)context;
+#ifdef _WIN32
+    Sleep(milliseconds);
+#else
+    struct timespec remaining;
+
+    remaining.tv_sec = (time_t)(milliseconds / 1000U);
+    remaining.tv_nsec = (long)(milliseconds % 1000U) * 1000000L;
+    while (nanosleep(&remaining, &remaining) != 0 && errno == EINTR) {
+    }
+#endif
+}
+
+static app_runtime_state_t *runtime_state(app_runtime_t *runtime) {
+    return (app_runtime_state_t *)(void *)runtime->private_state;
+}
+
+static void set_default_ops(app_runtime_state_t *state) {
+    state->ops.context = NULL;
+    state->ops.storage_append = default_storage_append;
+    state->ops.mqtt_publish_sample = default_mqtt_publish_sample;
+    state->ops.can_send = default_can_send;
+    state->ops.now_ms = default_now_ms;
+    state->ops.sleep_ms = default_sleep_ms;
 }
 
 static demo_status_t build_output_path(const char *root, const char *name,
@@ -58,21 +94,24 @@ demo_status_t app_runtime_open(app_runtime_t *runtime,
     char can_path[APP_RUNTIME_PATH_MAX];
     char error[128];
     demo_status_t status;
+    app_runtime_state_t *state;
 
     if (runtime == NULL || config == NULL) {
         return DEMO_STATUS_INVALID_ARGUMENT;
     }
-    if (runtime->opened != 0) return DEMO_STATUS_INVALID_ARGUMENT;
+    state = runtime_state(runtime);
+    if (state->opened != 0) return DEMO_STATUS_INVALID_ARGUMENT;
     memset(runtime, 0, sizeof(*runtime));
-    runtime->mqtt = initialized_mqtt;
-    status = can_sink_initialize(&runtime->can);
+    state = runtime_state(runtime);
+    state->mqtt = initialized_mqtt;
+    status = can_sink_initialize(&state->can);
     if (status != DEMO_STATUS_OK) return status;
-    set_default_outputs(runtime);
+    set_default_ops(state);
 
     status = app_config_validate(config, error, sizeof(error));
     if (status != DEMO_STATUS_OK) return status;
     status = mqtt_build_topic(config->model, config->serial_number,
-                              runtime->topic, sizeof(runtime->topic));
+                              state->topic, sizeof(state->topic));
     if (status != DEMO_STATUS_OK) return status;
     status = build_output_path(config->storage_root, "mqtt-outbox.jsonl",
                                mqtt_path, sizeof(mqtt_path));
@@ -82,44 +121,46 @@ demo_status_t app_runtime_open(app_runtime_t *runtime,
     }
     if (status != DEMO_STATUS_OK) return status;
 
-    status = adc_mock_initialize(&runtime->adc, config->mock_seed);
+    status = adc_mock_initialize(&state->adc, config->mock_seed);
     if (status != DEMO_STATUS_OK) return status;
-    status = storage_open(&runtime->storage, config->storage_root,
+    status = storage_open(&state->storage, config->storage_root,
                           config->storage_min_free_bytes);
     if (status != DEMO_STATUS_OK) {
-        adc_source_close(&runtime->adc);
+        adc_source_close(&state->adc);
         return status;
     }
-    status = mqtt_sink_file_open(&runtime->mqtt, mqtt_path);
+    status = mqtt_sink_file_open(&state->mqtt, mqtt_path);
     if (status != DEMO_STATUS_OK) {
-        (void)storage_close(&runtime->storage);
-        adc_source_close(&runtime->adc);
+        (void)storage_close(&state->storage);
+        adc_source_close(&state->adc);
         return status;
     }
-    status = can_sink_open(&runtime->can, can_path);
+    status = can_sink_open(&state->can, can_path);
     if (status != DEMO_STATUS_OK) {
-        mqtt_sink_close(&runtime->mqtt);
-        (void)storage_close(&runtime->storage);
-        adc_source_close(&runtime->adc);
+        mqtt_sink_close(&state->mqtt);
+        (void)storage_close(&state->storage);
+        adc_source_close(&state->adc);
         return status;
     }
 
-    runtime->sample_interval_ms = config->sample_interval_ms;
-    runtime->mqtt_qos = config->mqtt_qos;
-    runtime->opened = 1;
+    state->sample_interval_ms = config->sample_interval_ms;
+    state->mqtt_qos = config->mqtt_qos;
+    state->opened = 1;
     return DEMO_STATUS_OK;
 }
 
-demo_status_t app_runtime_set_output_operations(
-    app_runtime_t *runtime,
-    const app_runtime_output_operations_t *operations) {
-    if (runtime == NULL || runtime->opened == 0 || operations == NULL ||
-        operations->storage_append == NULL ||
-        operations->mqtt_publish_sample == NULL ||
-        operations->can_send == NULL) {
+demo_status_t app_runtime_set_ops(app_runtime_t *runtime,
+                                  const app_runtime_ops_t *ops) {
+    app_runtime_state_t *state;
+
+    if (runtime == NULL || ops == NULL) return DEMO_STATUS_INVALID_ARGUMENT;
+    state = runtime_state(runtime);
+    if (state->opened == 0 || ops->storage_append == NULL ||
+        ops->mqtt_publish_sample == NULL || ops->can_send == NULL ||
+        ops->now_ms == NULL || ops->sleep_ms == NULL) {
         return DEMO_STATUS_INVALID_ARGUMENT;
     }
-    runtime->outputs = *operations;
+    state->ops = *ops;
     return DEMO_STATUS_OK;
 }
 
@@ -127,25 +168,27 @@ demo_status_t app_runtime_process_one(app_runtime_t *runtime, int64_t now_ms) {
     sensor_sample_t sample;
     can_frame_t frames[2];
     demo_status_t status;
+    app_runtime_state_t *state;
 
     if (runtime == NULL) return DEMO_STATUS_INVALID_ARGUMENT;
-    if (runtime->opened == 0) return DEMO_STATUS_DISABLED;
+    state = runtime_state(runtime);
+    if (state->opened == 0) return DEMO_STATUS_DISABLED;
 
-    status = adc_source_read(&runtime->adc, now_ms, &sample);
+    status = adc_source_read(&state->adc, now_ms, &sample);
     if (status != DEMO_STATUS_OK) return status;
     runtime->stats.acquired++;
 
-    status = runtime->outputs.storage_append(runtime->outputs.context,
-                                             &runtime->storage, &sample);
+    status = state->ops.storage_append(state->ops.context,
+                                       &state->storage, &sample);
     if (status != DEMO_STATUS_OK) {
         runtime->stats.storage_errors++;
         return status;
     }
     runtime->stats.stored++;
 
-    status = runtime->outputs.mqtt_publish_sample(
-        runtime->outputs.context, &runtime->mqtt, runtime->topic,
-        runtime->mqtt_qos, &sample);
+    status = state->ops.mqtt_publish_sample(
+        state->ops.context, &state->mqtt, state->topic,
+        state->mqtt_qos, &sample);
     if (status == DEMO_STATUS_OK) {
         runtime->stats.mqtt_published++;
     } else {
@@ -155,8 +198,8 @@ demo_status_t app_runtime_process_one(app_runtime_t *runtime, int64_t now_ms) {
     status = can_encode_sensor_frames(&sample, frames);
     if (status == DEMO_STATUS_OK) {
         for (size_t index = 0U; index < 2U; ++index) {
-            status = runtime->outputs.can_send(
-                runtime->outputs.context, &runtime->can, sample.sequence,
+            status = state->ops.can_send(
+                state->ops.context, &state->can, sample.sequence,
                 &frames[index]);
             if (status == DEMO_STATUS_OK) {
                 runtime->stats.can_frames_sent++;
@@ -170,24 +213,31 @@ demo_status_t app_runtime_process_one(app_runtime_t *runtime, int64_t now_ms) {
     return DEMO_STATUS_OK;
 }
 
-demo_status_t app_runtime_run_cycles(app_runtime_t *runtime, uint32_t cycles,
-                                     app_runtime_clock_fn clock,
-                                     void *clock_context) {
+demo_status_t app_runtime_run_cycles(app_runtime_t *runtime, uint32_t cycles) {
+    app_runtime_state_t *state;
     int64_t first_ms;
+    uint64_t last_offset;
 
-    if (runtime == NULL || runtime->opened == 0 || cycles < 1U ||
-        cycles > APP_RUNTIME_MAX_CYCLES) {
+    if (runtime == NULL || cycles < 1U || cycles > APP_RUNTIME_MAX_CYCLES) {
         return DEMO_STATUS_INVALID_ARGUMENT;
     }
-    first_ms = clock == NULL ? demo_time_now_ms() : 0;
+    state = runtime_state(runtime);
+    if (state->opened == 0) return DEMO_STATUS_INVALID_ARGUMENT;
+    first_ms = state->ops.now_ms(state->ops.context);
+    last_offset = (uint64_t)(cycles - 1U) * state->sample_interval_ms;
+    if (last_offset > (uint64_t)INT64_MAX ||
+        first_ms > INT64_MAX - (int64_t)last_offset) {
+        return DEMO_STATUS_CAPACITY_ERROR;
+    }
     for (uint32_t index = 0U; index < cycles; ++index) {
-        int64_t now_ms = clock == NULL
-                             ? first_ms + (int64_t)index *
-                                              (int64_t)runtime->sample_interval_ms
-                             : clock(clock_context);
+        int64_t now_ms = first_ms +
+                         (int64_t)((uint64_t)index * state->sample_interval_ms);
         demo_status_t status = app_runtime_process_one(runtime, now_ms);
 
         if (status != DEMO_STATUS_OK) return status;
+        if (index + 1U < cycles) {
+            state->ops.sleep_ms(state->ops.context, state->sample_interval_ms);
+        }
     }
     return DEMO_STATUS_OK;
 }
@@ -195,16 +245,18 @@ demo_status_t app_runtime_run_cycles(app_runtime_t *runtime, uint32_t cycles,
 demo_status_t app_runtime_close(app_runtime_t *runtime) {
     demo_status_t result = DEMO_STATUS_OK;
     demo_status_t status;
+    app_runtime_state_t *state;
 
     if (runtime == NULL) return DEMO_STATUS_INVALID_ARGUMENT;
-    if (runtime->opened == 0) return DEMO_STATUS_OK;
+    state = runtime_state(runtime);
+    if (state->opened == 0) return DEMO_STATUS_OK;
 
-    status = can_sink_close(&runtime->can);
+    status = can_sink_close(&state->can);
     if (status != DEMO_STATUS_OK) result = status;
-    mqtt_sink_close(&runtime->mqtt);
-    status = storage_close(&runtime->storage);
+    mqtt_sink_close(&state->mqtt);
+    status = storage_close(&state->storage);
     if (status != DEMO_STATUS_OK && result == DEMO_STATUS_OK) result = status;
-    adc_source_close(&runtime->adc);
-    runtime->opened = 0;
+    adc_source_close(&state->adc);
+    state->opened = 0;
     return result;
 }
