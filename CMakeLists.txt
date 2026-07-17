@@ -60,3 +60,12 @@ target_include_directories(test_storage PRIVATE
     include src modules/storage modules/util tests)
 demo_enable_warnings(test_storage)
 add_test(NAME storage COMMAND test_storage)
+
+add_executable(test_mqtt_codec
+    tests/test_mqtt_codec.c
+    modules/mqtt/mqtt_codec.c
+    modules/mqtt/mqtt_sink_file.c
+    modules/util/sample_json.c)
+target_include_directories(test_mqtt_codec PRIVATE include modules/mqtt modules/util tests)
+demo_enable_warnings(test_mqtt_codec)
+add_test(NAME mqtt_codec COMMAND test_mqtt_codec)
