@@ -1013,7 +1013,7 @@ Expected: `samples=5 mqtt=5 can=10`, JSON parses silently, checker passes.
 ```powershell
 git status --short
 git ls-files | Select-String -Pattern '^(\.tools|build|runtime-data|test-output)/'
-rg -n "winch\.intcon-sys\.com|root/123456|192\.168\." .
+rg -n "winch\.intcon-sys\.com|root/<redacted-legacy-password>|192\.168\." .
 ```
 
 Expected: only the report is untracked and searches print no old server, database password, fixed private IP, or ignored output.

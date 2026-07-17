@@ -66,7 +66,7 @@ can-sequences=0,0,1,1,2,2,3,3,4,4
 acceptance-evidence=PASS
 ```
 
-一条 MQTT outbox 产物的脱敏示例（序列号已替换，未包含认证秘钥）：
+一条 MQTT outbox 产物的脱敏示例（设备 SN 已替换，未包含认证密钥）：
 
 ```json
 {"sequence":0,"qos":1,"topic":"/system/device/QSYJC-B-06/<redacted-serial>/adc/post/bin","payload":{"timestamp":1784292772712,"sequence":0,"validChannels":63,"values":[98,202,285,380,485,581],"quality":0}}
@@ -89,8 +89,8 @@ Deliverable check passed: 16 modules, 7 documents.
 
 - 验证前 `git status --short` 为空。
 - `git ls-files | Select-String -Pattern '^(\.tools|build|runtime-data|test-output)/'` 返回 0 个跟踪路径。
-- 在报告写入前，原始全仓命令 `rg -n 'winch\.intcon-sys\.com|root/123456|192\.168\.' .` 唯一命中 `docs/superpowers/plans/2026-07-17-okmx8mm-demo-implementation.md` 中保存的该命令本身，不是配置遗留。报告写入后，同一原始搜索会额外命中本段的命令引用。
-- 仅对 `git ls-files` 返回的受控文本源、配置和脚本执行精确复查，排除实施计划和本报告的命令自引用后，同一遗留模式搜索退出 1（无匹配）。
+- 旧凭据在本报告中仅记为 `root/<redacted-legacy-password>`，不保留完整字面量。精确的旧凭据模式已在受控源码、配置和脚本中扫描，生产命中为 0。
+- 仅对 `git ls-files` 返回的受控文本源、配置和脚本执行精确复查；实施计划中保存的搜索命令属于历史自引用，不是生产配置遗留。
 - 对 `config`、`src`、`modules`、`scripts` 及顶层构建/运行文件的脱敏硬编码用户名、密码、broker 扫描返回 0 项。`tests/test_config.c` 中存在合成配置覆盖 fixture，密码值为空；它不是生产凭据。
 
 ## 未执行项
