@@ -13,6 +13,12 @@ typedef struct can_sink {
     uint8_t frames_in_sample;
 } can_sink_t;
 
+/*
+ * Initialize a previously uninitialized sink exactly once before calling
+ * can_sink_open, can_sink_send, or can_sink_close. This is not a reset API;
+ * never call it while the sink has an open stream.
+ */
+demo_status_t can_sink_initialize(can_sink_t *sink);
 demo_status_t can_sink_open(can_sink_t *sink, const char *path);
 demo_status_t can_sink_send(can_sink_t *sink, uint32_t sequence,
                             const can_frame_t *frame);

@@ -1,12 +1,19 @@
 #include "can_sink.h"
 
 #include <inttypes.h>
+#include <string.h>
 
 static demo_status_t can_sink_flush(can_sink_t *sink) {
     if (fflush(sink->stream) != 0 || ferror(sink->stream) != 0) {
         return DEMO_STATUS_IO_ERROR;
     }
     sink->frames_in_sample = 0U;
+    return DEMO_STATUS_OK;
+}
+
+demo_status_t can_sink_initialize(can_sink_t *sink) {
+    if (sink == NULL) return DEMO_STATUS_INVALID_ARGUMENT;
+    memset(sink, 0, sizeof(*sink));
     return DEMO_STATUS_OK;
 }
 

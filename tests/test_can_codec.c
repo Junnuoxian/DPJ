@@ -44,6 +44,9 @@ static int test_sensor_frames_reject_incomplete_samples(void) {
     sample.valid_channels = SENSOR_ALL_CHANNELS_MASK - 1U;
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
                        can_encode_sensor_frames(&sample, frames));
+    sample.valid_channels = SENSOR_ALL_CHANNELS_MASK | 0x40U;
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
+                       can_encode_sensor_frames(&sample, frames));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
                        can_encode_sensor_frames(NULL, frames));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
@@ -74,7 +77,7 @@ static int test_file_sink_writes_exact_trace_lines(void) {
     static const char expected[] =
         "sequence=7 id=0x300 dlc=8 data=007BFE387FFF0000\n"
         "sequence=7 id=0x301 dlc=8 data=80000000002A0000\n";
-    can_sink_t sink = {0};
+    can_sink_t sink;
     can_frame_t frames[2];
     sensor_sample_t sample = {0};
     FILE *trace;
@@ -89,6 +92,7 @@ static int test_file_sink_writes_exact_trace_lines(void) {
     sample.values[5] = 42;
     sample.valid_channels = SENSOR_ALL_CHANNELS_MASK;
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, can_encode_sensor_frames(&sample, frames));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, can_sink_initialize(&sink));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, can_sink_open(&sink, path));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, can_sink_send(&sink, 7U, &frames[0]));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, can_sink_send(&sink, 7U, &frames[1]));
@@ -106,16 +110,20 @@ static int test_file_sink_writes_exact_trace_lines(void) {
 
 static int test_file_sink_checks_lifecycle_and_arguments(void) {
     static const char path[] = "test_can_lifecycle.log";
-    can_sink_t sink = {0};
+    can_sink_t sink;
     can_frame_t frame = {0};
 
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT, can_sink_initialize(NULL));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT, can_sink_open(NULL, path));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, can_sink_initialize(&sink));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT, can_sink_open(&sink, NULL));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_DISABLED, can_sink_send(&sink, 0U, &frame));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT, can_sink_send(NULL, 0U, &frame));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT, can_sink_send(&sink, 0U, NULL));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_DISABLED, can_sink_close(&sink));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, can_sink_open(&sink, path));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT, can_sink_open(&sink, path));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, can_sink_send(&sink, 0U, &frame));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, can_sink_close(&sink));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_DISABLED, can_sink_send(&sink, 0U, &frame));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_DISABLED, can_sink_close(&sink));
