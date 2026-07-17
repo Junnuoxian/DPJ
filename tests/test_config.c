@@ -61,7 +61,7 @@ static int test_loads_overrides_and_accepted_ini_syntax(void) {
         "[mqtt]\n"
         "mqtt_broker=example.invalid\n"
         "mqtt_username=user\n"
-        "mqtt_password=secret\n"
+        "mqtt_password=\n"
         "mqtt_qos=1\n"
         "[can]\n"
         "can_bitrate=500000\n"
@@ -75,13 +75,17 @@ static int test_loads_overrides_and_accepted_ini_syntax(void) {
     remove(test_path);
     TEST_ASSERT_EQ_STR("QSYJC-C-01", config.model);
     TEST_ASSERT_EQ_STR("SN001", device_info_serial_number(&config));
+    TEST_ASSERT_EQ_STR("1.2.3", device_info_software_version(&config));
     TEST_ASSERT_EQ_INT(25, config.sample_interval_ms);
     TEST_ASSERT_EQ_INT(250, config.publish_interval_ms);
     TEST_ASSERT_EQ_STR("custom-data", config.storage_root);
     TEST_ASSERT_EQ_INT(42, config.storage_min_free_bytes);
     TEST_ASSERT_EQ_STR("example.invalid", config.mqtt_broker);
+    TEST_ASSERT_EQ_STR("user", config.mqtt_username);
+    TEST_ASSERT_EQ_STR("", config.mqtt_password);
     TEST_ASSERT_EQ_INT(1, config.mqtt_qos);
     TEST_ASSERT_EQ_INT(500000, config.can_bitrate);
+    TEST_ASSERT_EQ_STR("can1", config.can_interface);
     TEST_ASSERT_EQ_INT(9, config.mock_seed);
     return 0;
 }
