@@ -5,8 +5,25 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS OFF)
 include(CTest)
 include(cmake/warnings.cmake)
-add_executable(okmx8mm-demo src/main.c)
-target_include_directories(okmx8mm-demo PRIVATE include)
+add_executable(okmx8mm-demo
+    src/main.c
+    src/app_cli.c
+    src/app_runtime.c
+    src/app_config.c
+    modules/adc/adc_mock.c
+    modules/storage/storage.c
+    modules/mqtt/mqtt_codec.c
+    modules/mqtt/mqtt_sink_file.c
+    modules/can/can_codec.c
+    modules/can/can_sink_file.c
+    modules/util/bytes_utils.c
+    modules/util/crc32.c
+    modules/util/fs_utils.c
+    modules/util/sample_json.c
+    modules/util/time_utils.c)
+target_include_directories(okmx8mm-demo PRIVATE
+    include src modules/adc modules/storage modules/mqtt modules/can
+    modules/util)
 demo_enable_warnings(okmx8mm-demo)
 add_executable(test_smoke tests/test_smoke.c)
 target_include_directories(test_smoke PRIVATE include tests)
@@ -88,3 +105,25 @@ target_include_directories(test_module_registry PRIVATE
     modules/uart modules/modbus tests)
 demo_enable_warnings(test_module_registry)
 add_test(NAME module_registry COMMAND test_module_registry)
+
+add_executable(test_app_runtime
+    tests/test_app_runtime.c
+    src/app_cli.c
+    src/app_runtime.c
+    src/app_config.c
+    modules/adc/adc_mock.c
+    modules/storage/storage.c
+    modules/mqtt/mqtt_codec.c
+    modules/mqtt/mqtt_sink_file.c
+    modules/can/can_codec.c
+    modules/can/can_sink_file.c
+    modules/util/bytes_utils.c
+    modules/util/crc32.c
+    modules/util/fs_utils.c
+    modules/util/sample_json.c
+    modules/util/time_utils.c)
+target_include_directories(test_app_runtime PRIVATE
+    include src modules/adc modules/storage modules/mqtt modules/can
+    modules/util tests)
+demo_enable_warnings(test_app_runtime)
+add_test(NAME app_runtime COMMAND test_app_runtime)
