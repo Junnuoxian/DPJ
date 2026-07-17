@@ -12,3 +12,11 @@ add_executable(test_smoke tests/test_smoke.c)
 target_include_directories(test_smoke PRIVATE include tests)
 demo_enable_warnings(test_smoke)
 add_test(NAME smoke COMMAND test_smoke)
+add_executable(test_config
+    tests/test_config.c
+    src/app_config.c
+    modules/device-info/device_info.c
+    modules/device-settings/device_settings.c)
+target_include_directories(test_config PRIVATE include src modules/device-info modules/device-settings tests)
+demo_enable_warnings(test_config)
+add_test(NAME config COMMAND test_config)
