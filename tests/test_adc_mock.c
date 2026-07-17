@@ -53,6 +53,27 @@ static int test_equal_seeds_produce_equal_samples(void) {
     return 0;
 }
 
+static int test_documented_seed_has_expected_six_channel_values(void) {
+    static const int16_t expected_values[SENSOR_CHANNEL_COUNT] = {
+        98, 202, 285, 380, 485, 581
+    };
+    static const int16_t centers[SENSOR_CHANNEL_COUNT] = {
+        100, 200, 300, 400, 500, 600
+    };
+    adc_source_t source;
+    sensor_sample_t sample;
+
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
+                       adc_mock_initialize(&source, 20260717U));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, adc_source_read(&source, 1, &sample));
+    for (uint32_t i = 0U; i < SENSOR_CHANNEL_COUNT; ++i) {
+        TEST_ASSERT_EQ_INT(expected_values[i], sample.values[i]);
+        TEST_ASSERT_TRUE(sample.values[i] >= centers[i] - 20);
+        TEST_ASSERT_TRUE(sample.values[i] <= centers[i] + 20);
+    }
+    return 0;
+}
+
 static int test_second_read_advances_and_close_disables_source(void) {
     adc_source_t source;
     sensor_sample_t first;
@@ -72,6 +93,7 @@ int main(void) {
     TEST_RUN(test_initialize_rejects_invalid_arguments);
     TEST_RUN(test_first_read_sets_sample_metadata);
     TEST_RUN(test_equal_seeds_produce_equal_samples);
+    TEST_RUN(test_documented_seed_has_expected_six_channel_values);
     TEST_RUN(test_second_read_advances_and_close_disables_source);
     return 0;
 }
