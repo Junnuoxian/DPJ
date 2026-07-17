@@ -161,6 +161,19 @@ static void make_boundary_root(char *output, size_t target_length) {
     output[length] = '\0';
 }
 
+static void make_long_normalizing_root(char output[DEMO_PATH_MAX]) {
+    static const char prefix[] = "test-output/storage-normalized";
+    static const char segment[] = "/a/..";
+    size_t length = sizeof(prefix) - 1U;
+
+    memcpy(output, prefix, sizeof(prefix));
+    while (length + sizeof("/20250101/samples.jsonl") <= DEMO_PATH_MAX &&
+           length + sizeof(segment) - 1U < DEMO_PATH_MAX) {
+        memcpy(output + length, segment, sizeof(segment));
+        length += sizeof(segment) - 1U;
+    }
+}
+
 static sensor_sample_t canonical_sample(void) {
     sensor_sample_t sample = {0};
 
@@ -372,8 +385,10 @@ static int test_storage_root_reserves_longest_required_suffix(void) {
         longest_suffix_size = sizeof("/20250101/samples.jsonl")
     };
     storage_context_t storage;
+    sensor_sample_t sample = canonical_sample();
     char accepted[DEMO_PATH_MAX];
     char rejected[DEMO_PATH_MAX];
+    char samples_path[DEMO_PATH_MAX];
     size_t accepted_length;
     size_t rejected_length;
 #ifdef _WIN32
@@ -397,9 +412,27 @@ static int test_storage_root_reserves_longest_required_suffix(void) {
     TEST_ASSERT_EQ_INT(accepted_length, strlen(accepted));
     TEST_ASSERT_EQ_INT(rejected_length, strlen(rejected));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, storage_open(&storage, accepted, 0U));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, storage_append(&storage, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, storage_close(&storage));
+    TEST_ASSERT_TRUE(snprintf(samples_path, sizeof(samples_path),
+                              "%s/20250101/samples.jsonl", accepted) > 0);
+    TEST_ASSERT_TRUE(path_exists(samples_path));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_CAPACITY_ERROR,
                        storage_open(&storage, rejected, 0U));
+    return 0;
+}
+
+static int test_long_lexical_root_is_rejected_before_normalization(void) {
+    storage_context_t storage;
+    char root[DEMO_PATH_MAX];
+
+    TEST_ASSERT_EQ_INT(0, reset_root());
+    make_long_normalizing_root(root);
+    TEST_ASSERT_TRUE(strlen(root) < DEMO_PATH_MAX);
+    TEST_ASSERT_TRUE(strlen(root) + sizeof("/20250101/samples.jsonl") >
+                     DEMO_PATH_MAX);
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_CAPACITY_ERROR,
+                       storage_open(&storage, root, 0U));
     return 0;
 }
 
@@ -467,6 +500,7 @@ int main(void) {
     TEST_RUN(test_storage_creates_jsonl_and_appends_after_reopen);
     TEST_RUN(test_cursor_round_trip_is_atomic_and_crc_checked);
     TEST_RUN(test_storage_root_reserves_longest_required_suffix);
+    TEST_RUN(test_long_lexical_root_is_rejected_before_normalization);
     TEST_RUN(test_cursor_numbers_are_exact_and_uint32_bounded);
     TEST_RUN(test_all_existing_cursor_corruption_returns_crc_error);
     TEST_RUN(test_unwritable_root_returns_nonfatal_io_error);

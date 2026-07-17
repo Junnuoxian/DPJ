@@ -44,7 +44,8 @@ demo_status_t storage_open(storage_context_t *context, const char *root,
         return DEMO_STATUS_INVALID_ARGUMENT;
     }
     length = strlen(root);
-    if (length >= sizeof(context->root)) {
+    if (length >= sizeof(context->root) ||
+        length + sizeof(STORAGE_LONGEST_SUFFIX) > DEMO_PATH_MAX) {
         return DEMO_STATUS_CAPACITY_ERROR;
     }
 #ifdef _WIN32
@@ -61,10 +62,6 @@ demo_status_t storage_open(storage_context_t *context, const char *root,
                 DEMO_PATH_MAX) {
             return DEMO_STATUS_CAPACITY_ERROR;
         }
-    }
-#else
-    if (length + sizeof(STORAGE_LONGEST_SUFFIX) > DEMO_PATH_MAX) {
-        return DEMO_STATUS_CAPACITY_ERROR;
     }
 #endif
     memset(context, 0, sizeof(*context));
