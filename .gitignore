@@ -1,2 +1,9 @@
 .worktrees/
 .superpowers/
+.tools/
+build/
+runtime-data/
+test-output/
+.vs/
+.vscode/
+*.user

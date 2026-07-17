@@ -1,0 +1,13 @@
+#ifndef DEMO_STATUS_H
+#define DEMO_STATUS_H
+typedef enum demo_status {
+    DEMO_STATUS_OK = 0,
+    DEMO_STATUS_DISABLED = 1,
+    DEMO_STATUS_INVALID_ARGUMENT = -1,
+    DEMO_STATUS_CONFIG_ERROR = -2,
+    DEMO_STATUS_IO_ERROR = -3,
+    DEMO_STATUS_FORMAT_ERROR = -4,
+    DEMO_STATUS_CRC_ERROR = -5,
+    DEMO_STATUS_CAPACITY_ERROR = -6
+} demo_status_t;
+#endif
