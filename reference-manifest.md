@@ -1,0 +1,21 @@
+# Reference manifest
+
+The source trees below were used read-only and remain unchanged:
+
+- `D:\BaiduNetdiskDownload\别人的\我的资源\项目一\China-STM32F407-ATK-EXPLORER\China-STM32F407-ATK-EXPLORER`
+- `D:\BaiduNetdiskDownload\别人的\我的资源\项目一\data-collector-1\data-collector-1`
+
+| New file | Source file | Method | Adaptation |
+| --- | --- | --- | --- |
+| `modules/util/crc32.c` | `China-STM32F407-ATK-EXPLORER/applications/util/crc32/crc32.c` | Copy then adapt | Renamed the public API to `demo_crc32`, accepts `const void *` and `size_t`, and handles a null non-empty input safely. |
+| `modules/util/crc32.h` | `China-STM32F407-ATK-EXPLORER/applications/util/crc32/crc32.h` | Copy then adapt | Replaced the unnamespaced `crc32(const char *, int)` declaration with the bounded public contract. |
+| `modules/util/bytes_utils.c` | `China-STM32F407-ATK-EXPLORER/applications/util/bytes/bytes-utils.c` | Copy then adapt | Retained signed int16 big-endian behavior as `demo_write_i16_be` and added the matching bounded read helper. |
+| `modules/util/bytes_utils.h` | `China-STM32F407-ATK-EXPLORER/applications/util/bytes/bytes-utils.h` | Copy then adapt | Removed unbounded conversion helpers and exposes only the needed namespaced byte-order API. |
+| `modules/util/base64.c` | `China-STM32F407-ATK-EXPLORER/applications/util/base64/base64.c` | Copy then adapt | Replaced unchecked index access with guarded reads; validates alphabet and padding and checks output capacities. |
+| `modules/util/base64.h` | `China-STM32F407-ATK-EXPLORER/applications/util/base64/base64.h` | Copy then adapt | Replaced unbounded legacy functions with status-returning bounded encode/decode APIs. |
+| `modules/util/md5.c` | `China-STM32F407-ATK-EXPLORER/applications/util/md5/md5.c` | Copy then adapt | Retained the MD5 implementation, made inputs const/lengths `size_t`, fixed the local include, and namespaced digest/verify exports. |
+| `modules/util/md5.h` | `China-STM32F407-ATK-EXPLORER/applications/util/md5/md5.h` | Copy then adapt | Replaced the legacy mutable `uint32_t` API and exposed namespaced compatibility functions. |
+| `modules/util/crc16.c` | `data-collector-1/collector/src/crc/crc-16.c` | Copy then adapt | Retained Modbus CRC16 behavior as `demo_crc16_modbus` while avoiding signed table-index access. |
+| `modules/util/crc16.h` | `data-collector-1/collector/src/crc/crc-16.h` | Copy then adapt | Replaced `crc16_digest(const unsigned char *, unsigned int)` with the `size_t` namespaced API. |
+| `modules/util/time_utils.c`, `modules/util/time_utils.h` | `China-STM32F407-ATK-EXPLORER/applications/util/time/time-utils.c`, `time-utils.h` | Behavior reference; not copied | The reference includes `rtthread.h`, `rtdbg.h`, and `board.h`; portable code uses `timespec_get` and `gmtime_s` on Windows or `gmtime_r` elsewhere. |
+| `modules/util/log.c`, `modules/util/log.h` | New file | New portable helper | Checked `FILE *` logging with namespaced status reporting; no RT-Thread logging dependency. |

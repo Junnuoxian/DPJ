@@ -20,3 +20,15 @@ add_executable(test_config
 target_include_directories(test_config PRIVATE include src modules/device-info modules/device-settings tests)
 demo_enable_warnings(test_config)
 add_test(NAME config COMMAND test_config)
+add_executable(test_util
+    tests/test_util.c
+    modules/util/crc32.c
+    modules/util/crc16.c
+    modules/util/bytes_utils.c
+    modules/util/base64.c
+    modules/util/md5.c
+    modules/util/time_utils.c
+    modules/util/log.c)
+target_include_directories(test_util PRIVATE include modules/util tests)
+demo_enable_warnings(test_util)
+add_test(NAME util COMMAND test_util)
