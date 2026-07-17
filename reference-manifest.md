@@ -1,9 +1,19 @@
 # Reference manifest
 
+## 交接说明
+
+本清单用于区分“直接迁移后修改”、“仅迁移行为/架构”和“全新便携实现”。开发者应以当前头文件和测试为 API 真值：MQTT 公开接口是 `mqtt_build_topic()`、`mqtt_build_payload()` 和 `mqtt_sink_*`，不得恢复参考工程中依赖 RT-Thread/uMQTT 全局状态的 raw MQTT API。CAN 同理以 `can_encode_*` 和 `can_sink_*` 为真值，不直接复制 HAL/SocketCAN 旧实现。
+
+文档中的板卡信息来自只读整理文件 `OKMX8MM-C_资料与Demo实施整理.md` 与本工程设计说明。本任务没有执行 VM、Linux 或开发板命令；Linux 6.1.36 资料也未证明原生 CAN 可用。任何 RS485、TF、Broker、`can0`、ARM64 和 systemd 成功表述都必须在后续实板验收中有独立证据。
+
+## 参考源树
+
 The source trees below were used read-only and remain unchanged:
 
 - `D:\BaiduNetdiskDownload\别人的\我的资源\项目一\China-STM32F407-ATK-EXPLORER\China-STM32F407-ATK-EXPLORER`
 - `D:\BaiduNetdiskDownload\别人的\我的资源\项目一\data-collector-1\data-collector-1`
+
+## 文件级迁移清单
 
 | New file | Source file | Method | Adaptation |
 | --- | --- | --- | --- |
