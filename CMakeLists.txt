@@ -69,3 +69,22 @@ add_executable(test_mqtt_codec
 target_include_directories(test_mqtt_codec PRIVATE include modules/mqtt modules/util tests)
 demo_enable_warnings(test_mqtt_codec)
 add_test(NAME mqtt_codec COMMAND test_mqtt_codec)
+
+add_executable(test_module_registry
+    tests/test_module_registry.c
+    src/module_registry.c
+    modules/daemon/daemon.c
+    modules/device-register/device_register.c
+    modules/heart-beat/heart_beat.c
+    modules/led/led.c
+    modules/lte/lte.c
+    modules/ota/ota.c
+    modules/rtc/rtc.c
+    modules/uart/uart.c
+    modules/modbus/modbus.c)
+target_include_directories(test_module_registry PRIVATE
+    include src modules/util modules/daemon modules/device-register
+    modules/heart-beat modules/led modules/lte modules/ota modules/rtc
+    modules/uart modules/modbus tests)
+demo_enable_warnings(test_module_registry)
+add_test(NAME module_registry COMMAND test_module_registry)
