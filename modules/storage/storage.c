@@ -16,6 +16,7 @@
 #define STORAGE_DERIVED_PATH_MAX (DEMO_PATH_MAX + 32U)
 #define STORAGE_JSON_MAX 256U
 #define STORAGE_CURSOR_MAX 160U
+#define STORAGE_LONGEST_SUFFIX "/20250101/samples.jsonl"
 
 static demo_status_t build_storage_path(const storage_context_t *context,
                                         const char *name,
@@ -46,6 +47,26 @@ demo_status_t storage_open(storage_context_t *context, const char *root,
     if (length >= sizeof(context->root)) {
         return DEMO_STATUS_CAPACITY_ERROR;
     }
+#ifdef _WIN32
+    {
+        char expanded[DEMO_PATH_MAX];
+        DWORD expanded_length = GetFullPathNameA(root, sizeof(expanded),
+                                                  expanded, NULL);
+
+        if (expanded_length == 0U) {
+            return DEMO_STATUS_IO_ERROR;
+        }
+        if (expanded_length >= sizeof(expanded) ||
+            (size_t)expanded_length + sizeof(STORAGE_LONGEST_SUFFIX) >
+                DEMO_PATH_MAX) {
+            return DEMO_STATUS_CAPACITY_ERROR;
+        }
+    }
+#else
+    if (length + sizeof(STORAGE_LONGEST_SUFFIX) > DEMO_PATH_MAX) {
+        return DEMO_STATUS_CAPACITY_ERROR;
+    }
+#endif
     memset(context, 0, sizeof(*context));
     memcpy(context->root, root, length + 1U);
     context->min_free_bytes = min_free_bytes;
@@ -199,19 +220,76 @@ demo_status_t storage_mark_uploaded(storage_context_t *context,
     return status;
 }
 
+static int parse_decimal_u32(const char *text, size_t length,
+                             uint32_t *value) {
+    uint64_t parsed = 0U;
+
+    if (text == NULL || value == NULL || length == 0U ||
+        (length > 1U && text[0] == '0')) {
+        return 0;
+    }
+    for (size_t index = 0U; index < length; ++index) {
+        if (text[index] < '0' || text[index] > '9') {
+            return 0;
+        }
+        parsed = parsed * 10U + (uint64_t)(text[index] - '0');
+        if (parsed > UINT32_MAX) {
+            return 0;
+        }
+    }
+    *value = (uint32_t)parsed;
+    return 1;
+}
+
+static int uppercase_hex_value(char digit, uint32_t *value) {
+    if (digit >= '0' && digit <= '9') {
+        *value = (uint32_t)(digit - '0');
+        return 1;
+    }
+    if (digit >= 'A' && digit <= 'F') {
+        *value = (uint32_t)(digit - 'A') + 10U;
+        return 1;
+    }
+    return 0;
+}
+
+static int parse_hex_u32_exact(const char *text, size_t length,
+                               uint32_t *value) {
+    uint32_t parsed = 0U;
+
+    if (text == NULL || value == NULL || length != 8U) {
+        return 0;
+    }
+    for (size_t index = 0U; index < length; ++index) {
+        uint32_t digit;
+
+        if (!uppercase_hex_value(text[index], &digit)) {
+            return 0;
+        }
+        parsed = (parsed << 4U) | digit;
+    }
+    *value = parsed;
+    return 1;
+}
+
 demo_status_t storage_load_cursor(const storage_context_t *context,
                                   storage_cursor_t *cursor) {
+    static const char sequence_prefix[] = "sequence=";
+    static const char line_crc_prefix[] = "line_crc32=";
+    static const char cursor_crc_prefix[] = "cursor_crc32=";
     char path[STORAGE_DERIVED_PATH_MAX];
     char contents[STORAGE_CURSOR_MAX];
     char *first_newline;
     char *second_newline;
+    char *third_newline;
     FILE *file;
     size_t count;
+    int read_error;
+    int close_result;
     uint32_t sequence;
     uint32_t line_crc32;
     uint32_t stored_crc32;
     uint32_t actual_crc32;
-    int consumed = 0;
     demo_status_t status;
 
     if (context == NULL || context->root[0] == '\0' || cursor == NULL) {
@@ -226,34 +304,45 @@ demo_status_t storage_load_cursor(const storage_context_t *context,
         return DEMO_STATUS_IO_ERROR;
     }
     count = fread(contents, 1U, sizeof(contents) - 1U, file);
-    if (ferror(file) != 0 || fclose(file) != 0) {
+    read_error = ferror(file);
+    close_result = fclose(file);
+    if (read_error != 0 || close_result != 0) {
         return DEMO_STATUS_IO_ERROR;
     }
     if (count == 0U || count >= sizeof(contents) - 1U) {
-        return DEMO_STATUS_FORMAT_ERROR;
+        return DEMO_STATUS_CRC_ERROR;
     }
     contents[count] = '\0';
     first_newline = strchr(contents, '\n');
     second_newline = first_newline == NULL ? NULL : strchr(first_newline + 1, '\n');
-    if (second_newline == NULL) {
-        return DEMO_STATUS_FORMAT_ERROR;
-    }
-    if (sscanf(second_newline + 1,
-               "cursor_crc32=%" SCNx32 "\n%n",
-               &stored_crc32, &consumed) != 1 ||
-        consumed != (int)(count - (size_t)(second_newline + 1 - contents))) {
-        return DEMO_STATUS_FORMAT_ERROR;
+    third_newline = second_newline == NULL ? NULL : strchr(second_newline + 1, '\n');
+    if (first_newline == NULL || second_newline == NULL ||
+        third_newline == NULL || third_newline != contents + count - 1 ||
+        (size_t)(third_newline - (second_newline + 1)) !=
+            sizeof(cursor_crc_prefix) - 1U + 8U ||
+        memcmp(second_newline + 1, cursor_crc_prefix,
+               sizeof(cursor_crc_prefix) - 1U) != 0 ||
+        !parse_hex_u32_exact(second_newline + sizeof(cursor_crc_prefix),
+                             8U, &stored_crc32)) {
+        return DEMO_STATUS_CRC_ERROR;
     }
     actual_crc32 = demo_crc32(contents,
                               (size_t)(second_newline + 1 - contents));
     if (stored_crc32 != actual_crc32) {
         return DEMO_STATUS_CRC_ERROR;
     }
-    consumed = 0;
-    if (sscanf(contents,
-               "sequence=%" SCNu32 "\nline_crc32=%" SCNx32 "\n%n",
-               &sequence, &line_crc32, &consumed) != 2 ||
-        consumed != (int)(second_newline + 1 - contents)) {
+    if ((size_t)(first_newline - contents) <= sizeof(sequence_prefix) - 1U ||
+        memcmp(contents, sequence_prefix, sizeof(sequence_prefix) - 1U) != 0 ||
+        !parse_decimal_u32(contents + sizeof(sequence_prefix) - 1U,
+                          (size_t)(first_newline - contents) -
+                              (sizeof(sequence_prefix) - 1U),
+                          &sequence) ||
+        (size_t)(second_newline - (first_newline + 1)) !=
+            sizeof(line_crc_prefix) - 1U + 8U ||
+        memcmp(first_newline + 1, line_crc_prefix,
+               sizeof(line_crc_prefix) - 1U) != 0 ||
+        !parse_hex_u32_exact(first_newline + sizeof(line_crc_prefix),
+                             8U, &line_crc32)) {
         return DEMO_STATUS_FORMAT_ERROR;
     }
     cursor->sequence = sequence;
