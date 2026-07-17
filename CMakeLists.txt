@@ -32,3 +32,10 @@ add_executable(test_util
 target_include_directories(test_util PRIVATE include modules/util tests)
 demo_enable_warnings(test_util)
 add_test(NAME util COMMAND test_util)
+
+add_executable(test_adc_mock
+    tests/test_adc_mock.c
+    modules/adc/adc_mock.c)
+target_include_directories(test_adc_mock PRIVATE include modules/adc tests)
+demo_enable_warnings(test_adc_mock)
+add_test(NAME adc_mock COMMAND test_adc_mock)
