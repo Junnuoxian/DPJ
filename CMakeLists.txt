@@ -39,3 +39,12 @@ add_executable(test_adc_mock
 target_include_directories(test_adc_mock PRIVATE include modules/adc tests)
 demo_enable_warnings(test_adc_mock)
 add_test(NAME adc_mock COMMAND test_adc_mock)
+
+add_executable(test_can_codec
+    tests/test_can_codec.c
+    modules/can/can_codec.c
+    modules/can/can_sink_file.c
+    modules/util/bytes_utils.c)
+target_include_directories(test_can_codec PRIVATE include modules/can modules/util tests)
+demo_enable_warnings(test_can_codec)
+add_test(NAME can_codec COMMAND test_can_codec)
