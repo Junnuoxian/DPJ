@@ -2,6 +2,8 @@
 
 日期：2026-07-17
 
+> **最终评审实现注记：** 最终代码使用 12 个 CTest（包含 Windows 中文绝对配置路径真实进程回归）、绑定最后一条 durable JSONL 的强 `storage.cursor`、跨重启连续序号，以及持久追加的 MQTT pending log/CAN trace。`publish_interval_ms` 只为未来独立 broker-drain worker 保留；本地 storage cursor 不表示 Broker ACK。下文早期设计描述若与此冲突，以本注记和当前公开文档/代码为准。
+
 ## 1. 目标
 
 在不启动虚拟机、不修改 Linux 镜像、不操作开发板系统的当前阶段，新建一个结构清晰、可在 Windows 上模拟验证、后续可切换到 OKMX8MM-C ARM64 Linux 的 C/CMake 工程。
@@ -178,7 +180,7 @@ Windows 阶段为了可读性同时生成 JSON 负载，字段为 `timestamp`、
 
 ## 8. 存储设计
 
-Windows 阶段将数据写入 `runtime-data/YYYYMMDD/samples.jsonl`，每行一个完整 JSON 记录，并同步维护带 CRC32 的上传游标文件。
+Windows 阶段将数据写入 `runtime-data/YYYYMMDD/samples.jsonl`，每行一个完整 canonical JSON 记录，并同步维护绑定最后持久行、带自身 CRC32 的 `storage.cursor`。
 
 存储模块具备：
 
@@ -196,7 +198,7 @@ Linux 阶段存储根目录由挂载检测器提供，不硬编码具体的 `mmc
 
 - 配置缺失或越界：打印字段名并使用文档化默认值；身份和安全相关字段缺失时拒绝连接真实云端。
 - 传感器超时/CRC错误：生成质量码，不伪造正常值。
-- 存储失败：停止推进上传游标，继续有限次数重试。
+- 存储失败：不推进 storage cursor，不生成对应外部 pending/CAN 记录，由上层决定重试策略。
 - MQTT离线：指数退避；当前 Windows 阶段只记录待发布消息。
 - CAN队列满或总线错误：丢弃最旧的待发副本并记录计数，不丢本地存储数据。
 - 程序退出：停止采集，刷新存储，停止输出模块，再释放资源。

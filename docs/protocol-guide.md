@@ -57,7 +57,8 @@ Topic 规则：
 - `model` 和 `serial_number` 不得为空。
 - 身份片段不得包含 `/`、`+`、`#`、`"`、`\` 或 ASCII 控制字符，避免改变 Topic 层级/通配语义或破坏本地 JSONL。
 - 编码使用显式 buffer capacity；放不下时返回 `DEMO_STATUS_CAPACITY_ERROR`，不截断 Topic。
-- QoS 1 是当前唯一允许值。Windows outbox 记录 `qos=1` 不代表 Broker 已返回 PUBACK；真实 transport 必须等 PUBACK 后才推进上传游标。
+- QoS 1 是当前唯一允许值。Windows outbox 记录 `qos=1` 不代表 Broker 已返回 PUBACK；真实 transport 必须等 PUBACK 后才推进独立的 broker-drain 确认游标。
+- 当前 outbox 是 durable pending record log，重启只追加；broker drain、PUBACK 去重与独立网络确认游标均延后实现。`storage.cursor` 只绑定本地 sample 行，绝不代表网络 ACK。
 - Broker、TLS、账号和证书尚未提供且未实板验证。不得写死在源码或提交到样例配置。
 
 ## CAN 默认帧

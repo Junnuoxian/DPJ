@@ -13,6 +13,7 @@ typedef struct app_config {
     char serial_number[32];
     char software_version[16];
     uint32_t sample_interval_ms;
+    /* Reserved for a future broker-drain worker; not used for sampling. */
     uint32_t publish_interval_ms;
     char storage_root[DEMO_PATH_MAX];
     uint64_t storage_min_free_bytes;

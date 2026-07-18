@@ -24,7 +24,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 - CMake 4.3.3: <https://github.com/Kitware/CMake/releases/download/v4.3.3/cmake-4.3.3-windows-x86_64.zip>
 - Ninja 1.12.1: <https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip>
 
-引导脚本把工具放在 `.tools/zig`、`.tools/cmake` 和 `.tools/ninja`，并生成 `.tools/bin/zig-cc.cmd`。它不需要把工具全局安装到 `PATH`。
+归档 SHA-256 分别为：Zig `554F5378228923FFD558EAC35E21AF020C73789D87AFEABF4BFD16F2E6FEED2C`、CMake `935ADE9E5E8723583C07F44C5592CEA2A1C8F65C56CA7E07B34C025C880E0BD6`、Ninja `F550FEC705B6D6FF58F2DB3C374C2277A37691678D6ABA463ADCBB129108467A`。引导脚本在解压前校验归档哈希，在 `.tools/.staging` 完成解压和精确版本探测后才同卷重命名到 `.tools/zig`、`.tools/cmake` 和 `.tools/ninja`，并生成 `.tools/bin/zig-cc.cmd`。它不会查询 `latest` 哈希，也不需要把工具全局安装到 `PATH`。
 
 ### 精确命令
 
@@ -40,7 +40,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 .\.tools\cmake\bin\ctest.exe --test-dir .\build\windows -R '^can_codec$' --output-on-failure
 ```
 
-**Full test（配置、构建并运行全部 9 个 CTest）：**
+**Full test（配置、构建并运行全部 12 个 CTest）：**
 
 ```powershell
 .\scripts\build-windows.ps1 -Test
@@ -62,7 +62,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 
 ### 如何读结果
 
-- CTest 应报告 9 个测试且 0 失败：`smoke`、`config`、`util`、`adc_mock`、`can_codec`、`storage`、`mqtt_codec`、`module_registry`、`app_runtime`。
+- CTest 应报告 12 个测试且 0 失败：原 9 项加 `storage_recovery`、`bootstrap_script` 和 `cli_unicode`；最后一项使用真实进程验证 Windows 中文绝对配置路径。
 - 5 周期 Demo 的标准输出摘要应包含 `acquired=5 stored=5 mqtt_published=5 can_frames_sent=10`。
 - 运行产物位于配置的 `storage_root`，默认是 `runtime-data`；详见 README 的“输出路径”。
 

@@ -6,6 +6,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "fs_io.h"
+
 #define APP_CONFIG_LINE_MAX 512U
 
 static void set_error(char *error, size_t error_capacity, const char *format, ...) {
@@ -129,15 +131,32 @@ demo_status_t app_config_validate(const app_config_t *config,
         set_error(error, error_capacity, "configuration is required");
         return DEMO_STATUS_INVALID_ARGUMENT;
     }
+#define REQUIRE_TERMINATED(field)                                                \
+    do {                                                                         \
+        if (memchr(config->field, '\0', sizeof(config->field)) == NULL) {         \
+            set_error(error, error_capacity, #field " must be NUL-terminated"); \
+            return DEMO_STATUS_CONFIG_ERROR;                                     \
+        }                                                                        \
+    } while (0)
+    REQUIRE_TERMINATED(model);
+    REQUIRE_TERMINATED(serial_number);
+    REQUIRE_TERMINATED(software_version);
+    REQUIRE_TERMINATED(storage_root);
+    REQUIRE_TERMINATED(mqtt_broker);
+    REQUIRE_TERMINATED(mqtt_username);
+    REQUIRE_TERMINATED(mqtt_password);
+    REQUIRE_TERMINATED(can_interface);
+#undef REQUIRE_TERMINATED
     if (config->model[0] == '\0') {
         set_error(error, error_capacity, "model must not be empty");
     } else if (config->serial_number[0] == '\0') {
         set_error(error, error_capacity, "serial_number must not be empty");
     } else if (config->sample_interval_ms < 1U || config->sample_interval_ms > 60000U) {
         set_error(error, error_capacity, "sample_interval_ms must be 1..60000");
-    } else if (config->publish_interval_ms < config->sample_interval_ms ||
+    } else if (config->publish_interval_ms < 1U ||
                config->publish_interval_ms > 3600000U) {
-        set_error(error, error_capacity, "publish_interval_ms must be sample interval..3600000");
+        set_error(error, error_capacity,
+                  "reserved publish_interval_ms must be 1..3600000");
     } else if (config->storage_root[0] == '\0') {
         set_error(error, error_capacity, "storage_root must not be empty");
     } else if (config->mqtt_qos != 1U) {
@@ -212,7 +231,7 @@ demo_status_t app_config_load(const char *path, app_config_t *config,
         set_error(error, error_capacity, "path and configuration are required");
         return DEMO_STATUS_INVALID_ARGUMENT;
     }
-    file = fopen(path, "rb");
+    file = demo_fs_fopen_utf8(path, "rb");
     if (file == NULL) {
         set_error(error, error_capacity, "unable to open configuration");
         return DEMO_STATUS_IO_ERROR;

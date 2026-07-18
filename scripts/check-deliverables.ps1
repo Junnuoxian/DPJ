@@ -76,7 +76,10 @@ foreach ($documentPath in $documentPaths) {
 }
 
 Require-Literal $documents['README.md'] '.\scripts\run-demo.ps1 -Cycles 5' 'README.md'
-Require-Literal $documents['README.md'] 'Current runtime does not automatically call storage_enforce_space().' 'README.md'
+Require-Literal $documents['README.md'] 'durable pending record log' 'README.md'
+Require-Literal $documents['README.md'] 'storage.cursor' 'README.md'
+$testCountText = '12 ' + [char]0x4E2A + ' CTest'
+Require-Literal $documents['README.md'] $testCountText 'README.md'
 
 $buildGuidePath = 'docs/build-deploy-guide.md'
 Require-Literal $documents[$buildGuidePath] 'Run host ctest only when CMAKE_CROSSCOMPILING_EMULATOR/QEMU is configured.' $buildGuidePath

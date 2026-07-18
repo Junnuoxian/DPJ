@@ -9,5 +9,7 @@
 demo_status_t sample_json_encode(const sensor_sample_t *sample,
                                  char *output, size_t capacity,
                                  size_t *written);
+demo_status_t sample_json_decode(const char *json, size_t length,
+                                 sensor_sample_t *sample);
 
 #endif

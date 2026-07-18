@@ -13,12 +13,17 @@ static uint32_t next_random(uint32_t *state) {
 }
 
 demo_status_t adc_mock_initialize(adc_source_t *source, uint32_t seed) {
+    return adc_mock_initialize_at(source, seed, 0U);
+}
+
+demo_status_t adc_mock_initialize_at(adc_source_t *source, uint32_t seed,
+                                     uint32_t next_sequence_value) {
     if (source == NULL || seed == 0U) {
         return DEMO_STATUS_INVALID_ARGUMENT;
     }
 
     source->random_state = seed;
-    source->next_sequence = 0U;
+    source->next_sequence = next_sequence_value;
     source->initialized = 1;
     return DEMO_STATUS_OK;
 }

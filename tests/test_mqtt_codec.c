@@ -2,6 +2,8 @@
 #include <string.h>
 
 #include "demo_status.h"
+#include "fs_io.h"
+#include "fs_utils.h"
 #include "mqtt_codec.h"
 #include "mqtt_sink.h"
 #include "sensor_sample.h"
@@ -30,7 +32,7 @@ static int read_text(const char *path, char *output, size_t capacity) {
     int close_result;
 
     if (capacity == 0U) return 1;
-    file = fopen(path, "rb");
+    file = demo_fs_fopen_utf8(path, "rb");
     if (file == NULL) return 1;
     count = fread(output, 1U, capacity - 1U, file);
     read_error = ferror(file);
@@ -106,7 +108,7 @@ static int test_payload_is_the_canonical_sample_json(void) {
 }
 
 static int test_outbox_writes_an_exact_flushed_qos1_line(void) {
-    static const char path[] = "test_mqtt_outbox.jsonl";
+    static const char path[] = "test-output/mqtt-outbox.jsonl";
     static const char topic[] = "/system/device/QSYJC-B-06/SN001/adc/post/bin";
     static const char expected[] =
         "{\"sequence\":42,\"qos\":1,\"topic\":\"/system/device/QSYJC-B-06/SN001/adc/post/bin\","
@@ -116,6 +118,8 @@ static int test_outbox_writes_an_exact_flushed_qos1_line(void) {
     sensor_sample_t sample = canonical_sample();
     char actual[sizeof(expected)];
 
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
+                       demo_fs_create_directories("test-output"));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_DISABLED,
                        mqtt_sink_publish_sample(&sink, topic, 1U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_file_open(&sink, path));
@@ -140,20 +144,22 @@ static int test_outbox_writes_an_exact_flushed_qos1_line(void) {
     TEST_ASSERT_EQ_INT(1U, sink.published_messages);
     TEST_ASSERT_EQ_INT(0, read_text(path, actual, sizeof(actual)));
     TEST_ASSERT_EQ_STR(expected, actual);
-    mqtt_sink_close(&sink);
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_close(&sink));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_DISABLED,
                        mqtt_sink_publish_sample(&sink, topic, 1U, &sample));
-    mqtt_sink_close(&sink);
-    TEST_ASSERT_EQ_INT(0, remove(path));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_close(&sink));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, demo_fs_remove_file_utf8(path));
     return 0;
 }
 
 static int test_sink_lifecycle_requires_safe_initializer(void) {
-    static const char path[] = "test_mqtt_lifecycle.jsonl";
+    static const char path[] = "test-output/mqtt-lifecycle.jsonl";
     mqtt_sink_t sink = MQTT_SINK_INITIALIZER;
     sensor_sample_t sample = canonical_sample();
 
-    mqtt_sink_close(NULL);
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
+                       demo_fs_create_directories("test-output"));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT, mqtt_sink_close(NULL));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT, mqtt_sink_file_open(NULL, path));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT, mqtt_sink_file_open(&sink, NULL));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
@@ -164,10 +170,44 @@ static int test_sink_lifecycle_requires_safe_initializer(void) {
                        mqtt_sink_publish_sample(&sink, "bad\\topic", 1U, &sample));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_INVALID_ARGUMENT,
                        mqtt_sink_publish_sample(&sink, "topic", 1U, NULL));
-    mqtt_sink_close(&sink);
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_close(&sink));
     TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_file_open(&sink, path));
-    mqtt_sink_close(&sink);
-    TEST_ASSERT_EQ_INT(0, remove(path));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_close(&sink));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, demo_fs_remove_file_utf8(path));
+    return 0;
+}
+
+static int test_outbox_reopen_preserves_existing_utf8_file(void) {
+    static const char path[] = "test-output/mqtt-待发.jsonl";
+    static const char topic[] = "/system/device/QSYJC-B-06/SN001/adc/post/bin";
+    static const char sentinel[] = "{\"existing\":true}\n";
+    mqtt_sink_t sink = MQTT_SINK_INITIALIZER;
+    sensor_sample_t sample = canonical_sample();
+    char contents[2048];
+    FILE *file;
+
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
+                       demo_fs_create_directories("test-output"));
+    file = demo_fs_fopen_utf8(path, "wb");
+    TEST_ASSERT_TRUE(file != NULL);
+    TEST_ASSERT_TRUE(fwrite(sentinel, 1U, sizeof(sentinel) - 1U, file) ==
+                     sizeof(sentinel) - 1U);
+    TEST_ASSERT_EQ_INT(0, fflush(file));
+    TEST_ASSERT_EQ_INT(0, fclose(file));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_file_open(&sink, path));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
+                       mqtt_sink_publish_sample(&sink, topic, 1U, &sample));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_close(&sink));
+    sample.sequence = 43U;
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_file_open(&sink, path));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK,
+                       mqtt_sink_publish_sample(&sink, topic, 1U, &sample));
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, mqtt_sink_close(&sink));
+    TEST_ASSERT_EQ_INT(0, read_text(path, contents, sizeof(contents)));
+    TEST_ASSERT_TRUE(strncmp(contents, sentinel, sizeof(sentinel) - 1U) == 0);
+    TEST_ASSERT_TRUE(strstr(contents, "\"sequence\":42") != NULL);
+    TEST_ASSERT_TRUE(strstr(contents, "\"sequence\":43") != NULL);
+    TEST_ASSERT_EQ_INT(DEMO_STATUS_OK, demo_fs_remove_file_utf8(path));
     return 0;
 }
 
@@ -176,5 +216,6 @@ int main(void) {
     TEST_RUN(test_payload_is_the_canonical_sample_json);
     TEST_RUN(test_outbox_writes_an_exact_flushed_qos1_line);
     TEST_RUN(test_sink_lifecycle_requires_safe_initializer);
+    TEST_RUN(test_outbox_reopen_preserves_existing_utf8_file);
     return 0;
 }

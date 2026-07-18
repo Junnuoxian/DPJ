@@ -14,7 +14,7 @@
 ## Windows 现在能证明什么
 
 - C11 源码能用锁定版本的 Zig 0.14.1、CMake 4.3.3 和 Ninja 1.12.1 完成 clean build。
-- 9 个 CTest 测试覆盖配置、模拟 ADC、存储/游标、MQTT codec/outbox、CAN codec/trace、禁用模块注册表和主流程。
+- 12 个 CTest 测试覆盖配置、模拟 ADC、存储/强游标与尾恢复、MQTT codec/outbox、CAN codec/trace、禁用模块注册表、主流程、工具归档完整性和 Windows 中文绝对路径 CLI。
 - 5 个周期应产生 5 条本地采样、5 条 MQTT 待发记录和 10 条 CAN 帧记录。
 - 数据流程是 `ADC -> Storage -> MQTT + CAN`；存储成功后，MQTT 与 CAN 的单个失败不会阻塞另一个输出。
 
@@ -36,7 +36,7 @@
 .\scripts\run-demo.ps1 -Cycles 5
 ```
 
-首次运行会下载工具，然后配置、编译、运行 9 个测试，最后执行 5 个采样周期。正常摘要应为 `acquired=5 stored=5 mqtt_published=5 can_frames_sent=10`，三个 error 计数为 0。该摘要是 Windows 模拟的预期，不是开发板输出。
+首次运行会下载工具，然后配置、编译、运行 12 个测试，最后执行 5 个采样周期。正常摘要应为 `acquired=5 stored=5 mqtt_published=5 can_frames_sent=10`，三个 error 计数为 0。该摘要是 Windows 模拟的预期，不是开发板输出。
 
 如果当前电脑提示 `running scripts is disabled`，先在同一个 PowerShell 窗口执行下面的临时设置，然后重试上述精确命令：
 
@@ -56,10 +56,10 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 | --- | --- | --- |
 | `device` | `model`, `serial_number`, `software_version` | 型号和序列号不得为空；`changeit` 只是本地占位符 |
 | `sampling` | `sample_interval_ms` | `1..60000`，样例为 `20` |
-| `sampling` | `publish_interval_ms` | 不小于采样周期且不大于 `3600000`，样例为 `10000`；当前 runtime 尚未用它做汇总调度 |
+| `sampling` | `publish_interval_ms` | `1..3600000`；仅为未来真实 Broker pending-log drain 保留，当前采样/runtime 无节流效果，5-cycle 仍产生 5 条 MQTT 记录 |
 | `sampling` | `mock_seed` | 非 0；相同 seed 产生可重现序列 |
 | `storage` | `storage_root` | 非空；相对路径以当前工作目录为基准 |
-| `storage` | `storage_min_free_bytes` | 传给 `storage_enforce_space()` 的剩余空间清理阈值，样例为 8 GiB。Current runtime does not automatically call storage_enforce_space(). 当前 runtime 不会自动调用该函数；要启用自动清理，必须在调度流程中显式调用/集成并补充测试 |
+| `storage` | `storage_min_free_bytes` | 每次 `storage_append()` 前实际执行的剩余空间门禁，样例为 8 GiB；只清理安全日期目录，绝不删除当前打开/本次目标文件，仍不足则拒绝追加 |
 | `mqtt` | `mqtt_broker`, `mqtt_username`, `mqtt_password` | 当前文件 sink 不连网；不要提交真实凭据 |
 | `mqtt` | `mqtt_qos` | 只接受 `1` |
 | `can` | `can_bitrate` | 只接受 `250000` 或 `500000`；当前文件 sink 不配置总线 |
@@ -70,9 +70,9 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 使用默认 `storage_root=runtime-data` 时：
 
 - `runtime-data/YYYYMMDD/samples.jsonl`：每个采样一行 canonical JSON，按 UTC 日期分目录，重启后追加。
-- `runtime-data/mqtt-outbox.jsonl`：每行包含 `sequence`、`qos`、`topic` 和 `payload`；每次打开 runtime 会重写。
-- `runtime-data/can-trace.log`：每个采样两行 CAN trace；每次打开 runtime 会重写。
-- `runtime-data/upload.cursor`：只有调用 `storage_mark_uploaded()` 后才会出现；当前 Demo 主流程不会伪造云端已确认状态。
+- `runtime-data/mqtt-outbox.jsonl`：durable pending record log；每行包含 `sequence`、`qos`、`topic` 和 `payload`，重启持久追加。它没有网络 PUBACK，也没有实现 broker drain/去重。
+- `runtime-data/can-trace.log`：每个采样两行 CAN trace；重启持久追加。
+- `runtime-data/storage.cursor`：绑定实际 `samples.jsonl` 行的 storage commit cursor，包含 date/file/byte offset/sequence/line CRC 和自身 CRC；它只用于恢复采样序号，不表示 Broker 已确认。
 - `build/windows/`：Windows 构建产物，可执行文件为 `build/windows/okmx8mm-demo.exe`。
 
 ## 目录地图
@@ -82,7 +82,7 @@ config/                 可提交的本地示例配置
 include/                公共数据结构、状态和模块生命周期契约
 src/                    CLI、配置、数据管道和模块注册表
 modules/                16 个功能模块；首版启用 ADC/Storage/MQTT/CAN
-tests/                  9 个 CTest 可执行测试的 C 源码
+tests/                  12 个 CTest/脚本测试的源码
 scripts/                Windows 工具引导、构建、运行和交付检查脚本
 docs/                   开发、构建、接线、协议和验收指南
 runtime-data/            运行时生成数据，不是源码

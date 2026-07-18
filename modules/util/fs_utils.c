@@ -1,9 +1,14 @@
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "fs_utils.h"
 
 #include <stdio.h>
 #include <string.h>
 
 #include "app_config.h"
+#include "fs_io.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -23,17 +28,25 @@ static int is_separator(char value) {
 
 static demo_status_t create_one_directory(const char *path) {
 #ifdef _WIN32
-    DWORD attributes = GetFileAttributesA(path);
+    wchar_t wide_path[32768];
+    DWORD attributes;
+
+    if (demo_fs_utf8_to_wide(path, wide_path,
+                             sizeof(wide_path) / sizeof(wide_path[0])) !=
+        DEMO_STATUS_OK) {
+        return DEMO_STATUS_FORMAT_ERROR;
+    }
+    attributes = GetFileAttributesW(wide_path);
 
     if (attributes != INVALID_FILE_ATTRIBUTES) {
         return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0U
                    ? DEMO_STATUS_OK : DEMO_STATUS_IO_ERROR;
     }
-    if (CreateDirectoryA(path, NULL) != 0) {
+    if (CreateDirectoryW(wide_path, NULL) != 0) {
         return DEMO_STATUS_OK;
     }
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        attributes = GetFileAttributesA(path);
+        attributes = GetFileAttributesW(wide_path);
         return attributes != INVALID_FILE_ATTRIBUTES &&
                        (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0U
                    ? DEMO_STATUS_OK : DEMO_STATUS_IO_ERROR;
@@ -151,30 +164,43 @@ demo_status_t demo_fs_find_oldest_date(const char *root,
         return DEMO_STATUS_INVALID_ARGUMENT;
     }
 #ifdef _WIN32
-    WIN32_FIND_DATAA entry;
+    WIN32_FIND_DATAW entry;
     HANDLE search;
     char pattern[FS_DERIVED_PATH_MAX];
+    wchar_t wide_pattern[32768];
     demo_status_t status = build_child_path(root, "*", pattern,
                                             sizeof(pattern));
 
     if (status != DEMO_STATUS_OK) {
         return status;
     }
-    search = FindFirstFileA(pattern, &entry);
+    status = demo_fs_utf8_to_wide(pattern, wide_pattern,
+                                  sizeof(wide_pattern) /
+                                      sizeof(wide_pattern[0]));
+    if (status != DEMO_STATUS_OK) return status;
+    search = FindFirstFileW(wide_pattern, &entry);
     if (search == INVALID_HANDLE_VALUE) {
         return DEMO_STATUS_IO_ERROR;
     }
     do {
+        char name[DEMO_PATH_MAX];
+
+        if (demo_fs_wide_to_utf8(entry.cFileName, name, sizeof(name)) !=
+            DEMO_STATUS_OK) {
+            (void)FindClose(search);
+            return DEMO_STATUS_FORMAT_ERROR;
+        }
         if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0U ||
-            !demo_fs_is_date_directory_name(entry.cFileName) ||
+            (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U ||
+            !demo_fs_is_date_directory_name(name) ||
             (excluded_date != NULL &&
-             strcmp(entry.cFileName, excluded_date) == 0)) {
+             strcmp(name, excluded_date) == 0)) {
             continue;
         }
-        if (oldest[0] == '\0' || strcmp(entry.cFileName, oldest) < 0) {
-            memcpy(oldest, entry.cFileName, sizeof(oldest));
+        if (oldest[0] == '\0' || strcmp(name, oldest) < 0) {
+            memcpy(oldest, name, sizeof(oldest));
         }
-    } while (FindNextFileA(search, &entry) != 0);
+    } while (FindNextFileW(search, &entry) != 0);
     (void)FindClose(search);
 #else
     DIR *directory = opendir(root);
@@ -209,45 +235,64 @@ demo_status_t demo_fs_find_oldest_date(const char *root,
 
 #ifdef _WIN32
 static demo_status_t remove_tree_windows(const char *path) {
-    DWORD attributes = GetFileAttributesA(path);
+    wchar_t wide_path[32768];
+    DWORD attributes;
+
+    if (demo_fs_utf8_to_wide(path, wide_path,
+                             sizeof(wide_path) / sizeof(wide_path[0])) !=
+        DEMO_STATUS_OK) {
+        return DEMO_STATUS_FORMAT_ERROR;
+    }
+    attributes = GetFileAttributesW(wide_path);
 
     if (attributes == INVALID_FILE_ATTRIBUTES) {
         return DEMO_STATUS_IO_ERROR;
     }
     if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
         return (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0U
-                   ? (RemoveDirectoryA(path) != 0 ? DEMO_STATUS_OK
+                   ? (RemoveDirectoryW(wide_path) != 0 ? DEMO_STATUS_OK
                                                   : DEMO_STATUS_IO_ERROR)
-                   : (DeleteFileA(path) != 0 ? DEMO_STATUS_OK
+                   : (DeleteFileW(wide_path) != 0 ? DEMO_STATUS_OK
                                              : DEMO_STATUS_IO_ERROR);
     }
     if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0U) {
-        return DeleteFileA(path) != 0 ? DEMO_STATUS_OK : DEMO_STATUS_IO_ERROR;
+        return DeleteFileW(wide_path) != 0 ? DEMO_STATUS_OK
+                                           : DEMO_STATUS_IO_ERROR;
     }
 
     {
-        WIN32_FIND_DATAA entry;
+        WIN32_FIND_DATAW entry;
         HANDLE search;
         char pattern[FS_DERIVED_PATH_MAX];
+        wchar_t wide_pattern[32768];
         demo_status_t status = build_child_path(path, "*", pattern,
                                                 sizeof(pattern));
 
         if (status != DEMO_STATUS_OK) {
             return status;
         }
-        search = FindFirstFileA(pattern, &entry);
+        status = demo_fs_utf8_to_wide(pattern, wide_pattern,
+                                      sizeof(wide_pattern) /
+                                          sizeof(wide_pattern[0]));
+        if (status != DEMO_STATUS_OK) return status;
+        search = FindFirstFileW(wide_pattern, &entry);
         if (search == INVALID_HANDLE_VALUE) {
             return DEMO_STATUS_IO_ERROR;
         }
         do {
             char child[FS_DERIVED_PATH_MAX];
+            char name[DEMO_PATH_MAX];
 
-            if (strcmp(entry.cFileName, ".") == 0 ||
-                strcmp(entry.cFileName, "..") == 0) {
+            if (wcscmp(entry.cFileName, L".") == 0 ||
+                wcscmp(entry.cFileName, L"..") == 0) {
                 continue;
             }
-            status = build_child_path(path, entry.cFileName, child,
+            status = demo_fs_wide_to_utf8(entry.cFileName, name,
+                                          sizeof(name));
+            if (status == DEMO_STATUS_OK) {
+                status = build_child_path(path, name, child,
                                       sizeof(child));
+            }
             if (status == DEMO_STATUS_OK) {
                 status = remove_tree_windows(child);
             }
@@ -255,10 +300,11 @@ static demo_status_t remove_tree_windows(const char *path) {
                 (void)FindClose(search);
                 return status;
             }
-        } while (FindNextFileA(search, &entry) != 0);
+        } while (FindNextFileW(search, &entry) != 0);
         (void)FindClose(search);
     }
-    return RemoveDirectoryA(path) != 0 ? DEMO_STATUS_OK : DEMO_STATUS_IO_ERROR;
+    return RemoveDirectoryW(wide_path) != 0 ? DEMO_STATUS_OK
+                                            : DEMO_STATUS_IO_ERROR;
 }
 #else
 static demo_status_t remove_tree_posix(const char *path) {
@@ -327,8 +373,12 @@ demo_status_t demo_fs_free_bytes(const char *path, uint64_t *free_bytes) {
     }
 #ifdef _WIN32
     ULARGE_INTEGER available;
+    wchar_t wide_path[32768];
 
-    if (GetDiskFreeSpaceExA(path, &available, NULL, NULL) == 0) {
+    if (demo_fs_utf8_to_wide(path, wide_path,
+                             sizeof(wide_path) / sizeof(wide_path[0])) !=
+            DEMO_STATUS_OK ||
+        GetDiskFreeSpaceExW(wide_path, &available, NULL, NULL) == 0) {
         return DEMO_STATUS_IO_ERROR;
     }
     *free_bytes = (uint64_t)available.QuadPart;
@@ -340,5 +390,99 @@ demo_status_t demo_fs_free_bytes(const char *path, uint64_t *free_bytes) {
     }
     *free_bytes = (uint64_t)details.f_bavail * (uint64_t)details.f_frsize;
 #endif
+    return DEMO_STATUS_OK;
+}
+
+static demo_status_t insert_date_sorted(char (*dates)[9], size_t capacity,
+                                        size_t *count, const char *date) {
+    size_t position;
+
+    if (*count >= capacity) return DEMO_STATUS_CAPACITY_ERROR;
+    position = *count;
+    while (position > 0U && strcmp(dates[position - 1U], date) > 0) {
+        memcpy(dates[position], dates[position - 1U], 9U);
+        position--;
+    }
+    memcpy(dates[position], date, 9U);
+    (*count)++;
+    return DEMO_STATUS_OK;
+}
+
+demo_status_t demo_fs_list_date_directories(const char *root,
+                                            char (*dates)[9],
+                                            size_t capacity,
+                                            size_t *count) {
+    size_t found = 0U;
+
+    if (root == NULL || root[0] == '\0' || dates == NULL ||
+        capacity == 0U || count == NULL) {
+        return DEMO_STATUS_INVALID_ARGUMENT;
+    }
+#ifdef _WIN32
+    {
+        char pattern[FS_DERIVED_PATH_MAX];
+        wchar_t wide_pattern[32768];
+        WIN32_FIND_DATAW entry;
+        HANDLE search;
+        demo_status_t status = build_child_path(root, "*", pattern,
+                                                sizeof(pattern));
+
+        if (status != DEMO_STATUS_OK) return status;
+        status = demo_fs_utf8_to_wide(pattern, wide_pattern,
+                                      sizeof(wide_pattern) /
+                                          sizeof(wide_pattern[0]));
+        if (status != DEMO_STATUS_OK) return status;
+        search = FindFirstFileW(wide_pattern, &entry);
+        if (search == INVALID_HANDLE_VALUE) return DEMO_STATUS_IO_ERROR;
+        do {
+            char name[DEMO_PATH_MAX];
+
+            if ((entry.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0U ||
+                (entry.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+                continue;
+            }
+            status = demo_fs_wide_to_utf8(entry.cFileName, name, sizeof(name));
+            if (status != DEMO_STATUS_OK) {
+                (void)FindClose(search);
+                return status;
+            }
+            if (!demo_fs_is_date_directory_name(name)) continue;
+            status = insert_date_sorted(dates, capacity, &found, name);
+            if (status != DEMO_STATUS_OK) {
+                (void)FindClose(search);
+                return status;
+            }
+        } while (FindNextFileW(search, &entry) != 0);
+        if (FindClose(search) == 0) return DEMO_STATUS_IO_ERROR;
+    }
+#else
+    {
+        DIR *directory = opendir(root);
+        struct dirent *entry;
+
+        if (directory == NULL) return DEMO_STATUS_IO_ERROR;
+        while ((entry = readdir(directory)) != NULL) {
+            char child[FS_DERIVED_PATH_MAX];
+            struct stat details;
+            demo_status_t status;
+
+            if (!demo_fs_is_date_directory_name(entry->d_name) ||
+                build_child_path(root, entry->d_name, child, sizeof(child)) !=
+                    DEMO_STATUS_OK ||
+                lstat(child, &details) != 0 || !S_ISDIR(details.st_mode) ||
+                S_ISLNK(details.st_mode)) {
+                continue;
+            }
+            status = insert_date_sorted(dates, capacity, &found,
+                                        entry->d_name);
+            if (status != DEMO_STATUS_OK) {
+                (void)closedir(directory);
+                return status;
+            }
+        }
+        if (closedir(directory) != 0) return DEMO_STATUS_IO_ERROR;
+    }
+#endif
+    *count = found;
     return DEMO_STATUS_OK;
 }

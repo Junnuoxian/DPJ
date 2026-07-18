@@ -24,6 +24,6 @@ demo_status_t mqtt_sink_file_open(mqtt_sink_t *sink, const char *path);
 demo_status_t mqtt_sink_publish_sample(mqtt_sink_t *sink, const char *topic,
                                        uint8_t qos,
                                        const sensor_sample_t *sample);
-void mqtt_sink_close(mqtt_sink_t *sink);
+demo_status_t mqtt_sink_close(mqtt_sink_t *sink);
 
 #endif

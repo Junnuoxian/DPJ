@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
 #include <time.h>
@@ -42,9 +43,14 @@ static demo_status_t default_can_send(void *context, can_sink_t *can,
     return can_sink_send(can, sequence, frame);
 }
 
-static int64_t default_now_ms(void *context) {
+static int64_t default_wall_now_ms(void *context) {
     (void)context;
     return demo_time_now_ms();
+}
+
+static int64_t default_monotonic_now_ms(void *context) {
+    (void)context;
+    return demo_time_monotonic_ms();
 }
 
 static void default_sleep_ms(void *context, uint32_t milliseconds) {
@@ -61,16 +67,13 @@ static void default_sleep_ms(void *context, uint32_t milliseconds) {
 #endif
 }
 
-static app_runtime_state_t *runtime_state(app_runtime_t *runtime) {
-    return (app_runtime_state_t *)(void *)runtime->private_state;
-}
-
 static void set_default_ops(app_runtime_state_t *state) {
     state->ops.context = NULL;
     state->ops.storage_append = default_storage_append;
     state->ops.mqtt_publish_sample = default_mqtt_publish_sample;
     state->ops.can_send = default_can_send;
-    state->ops.now_ms = default_now_ms;
+    state->ops.wall_now_ms = default_wall_now_ms;
+    state->ops.monotonic_now_ms = default_monotonic_now_ms;
     state->ops.sleep_ms = default_sleep_ms;
 }
 
@@ -83,70 +86,98 @@ static demo_status_t build_output_path(const char *root, const char *name,
     }
     length = snprintf(output, capacity, "%s/%s", root, name);
     if (length < 0) return DEMO_STATUS_FORMAT_ERROR;
-    return (size_t)length >= capacity
-               ? DEMO_STATUS_CAPACITY_ERROR : DEMO_STATUS_OK;
+    return (size_t)length >= capacity ? DEMO_STATUS_CAPACITY_ERROR
+                                      : DEMO_STATUS_OK;
 }
 
-demo_status_t app_runtime_open(app_runtime_t *runtime,
-                               const app_config_t *config) {
-    mqtt_sink_t initialized_mqtt = MQTT_SINK_INITIALIZER;
+static demo_status_t release_state(app_runtime_t *runtime) {
+    app_runtime_state_t *state = runtime->state;
+    demo_status_t result = DEMO_STATUS_OK;
+    demo_status_t status;
+    app_runtime_deallocate_fn free_state;
+
+    if (state == NULL) return DEMO_STATUS_OK;
+    if (state->can.stream != NULL) {
+        status = can_sink_close(&state->can);
+        if (status != DEMO_STATUS_OK) result = status;
+    }
+    if (state->mqtt.file != NULL) {
+        status = mqtt_sink_close(&state->mqtt);
+        if (status != DEMO_STATUS_OK && result == DEMO_STATUS_OK) result = status;
+    }
+    status = storage_close(&state->storage);
+    if (status != DEMO_STATUS_OK && result == DEMO_STATUS_OK) result = status;
+    adc_source_close(&state->adc);
+    state->opened = 0;
+    free_state = state->free_state;
+    runtime->state = NULL;
+    free_state(state);
+    return result;
+}
+
+demo_status_t app_runtime_open_with_allocator(
+    app_runtime_t *runtime, const app_config_t *config,
+    app_runtime_allocate_fn allocate_state,
+    app_runtime_deallocate_fn free_state) {
     char mqtt_path[APP_RUNTIME_PATH_MAX];
     char can_path[APP_RUNTIME_PATH_MAX];
     char error[128];
+    uint32_t next_sequence;
     demo_status_t status;
     app_runtime_state_t *state;
 
-    if (runtime == NULL || config == NULL) {
+    if (runtime == NULL || config == NULL || allocate_state == NULL ||
+        free_state == NULL) {
         return DEMO_STATUS_INVALID_ARGUMENT;
     }
-    state = runtime_state(runtime);
-    if (state->opened != 0) return DEMO_STATUS_INVALID_ARGUMENT;
-    memset(runtime, 0, sizeof(*runtime));
-    state = runtime_state(runtime);
-    state->mqtt = initialized_mqtt;
-    status = can_sink_initialize(&state->can);
-    if (status != DEMO_STATUS_OK) return status;
-    set_default_ops(state);
-
+    if (runtime->state != NULL) return DEMO_STATUS_INVALID_ARGUMENT;
     status = app_config_validate(config, error, sizeof(error));
     if (status != DEMO_STATUS_OK) return status;
+    state = allocate_state(sizeof(*state));
+    if (state == NULL) return DEMO_STATUS_CAPACITY_ERROR;
+    memset(state, 0, sizeof(*state));
+    state->mqtt = (mqtt_sink_t)MQTT_SINK_INITIALIZER;
+    state->free_state = free_state;
+    runtime->state = state;
+    memset(&runtime->stats, 0, sizeof(runtime->stats));
+    status = can_sink_initialize(&state->can);
+    if (status != DEMO_STATUS_OK) goto fail;
+    set_default_ops(state);
     status = mqtt_build_topic(config->model, config->serial_number,
                               state->topic, sizeof(state->topic));
-    if (status != DEMO_STATUS_OK) return status;
+    if (status != DEMO_STATUS_OK) goto fail;
     status = build_output_path(config->storage_root, "mqtt-outbox.jsonl",
                                mqtt_path, sizeof(mqtt_path));
     if (status == DEMO_STATUS_OK) {
         status = build_output_path(config->storage_root, "can-trace.log",
                                    can_path, sizeof(can_path));
     }
-    if (status != DEMO_STATUS_OK) return status;
-
-    status = adc_mock_initialize(&state->adc, config->mock_seed);
-    if (status != DEMO_STATUS_OK) return status;
+    if (status != DEMO_STATUS_OK) goto fail;
     status = storage_open(&state->storage, config->storage_root,
                           config->storage_min_free_bytes);
-    if (status != DEMO_STATUS_OK) {
-        adc_source_close(&state->adc);
-        return status;
-    }
+    if (status != DEMO_STATUS_OK) goto fail;
+    status = storage_next_sequence(&state->storage, &next_sequence);
+    if (status != DEMO_STATUS_OK) goto fail;
+    status = adc_mock_initialize_at(&state->adc, config->mock_seed,
+                                    next_sequence);
+    if (status != DEMO_STATUS_OK) goto fail;
     status = mqtt_sink_file_open(&state->mqtt, mqtt_path);
-    if (status != DEMO_STATUS_OK) {
-        (void)storage_close(&state->storage);
-        adc_source_close(&state->adc);
-        return status;
-    }
+    if (status != DEMO_STATUS_OK) goto fail;
     status = can_sink_open(&state->can, can_path);
-    if (status != DEMO_STATUS_OK) {
-        mqtt_sink_close(&state->mqtt);
-        (void)storage_close(&state->storage);
-        adc_source_close(&state->adc);
-        return status;
-    }
-
+    if (status != DEMO_STATUS_OK) goto fail;
     state->sample_interval_ms = config->sample_interval_ms;
     state->mqtt_qos = config->mqtt_qos;
     state->opened = 1;
     return DEMO_STATUS_OK;
+
+fail:
+    (void)release_state(runtime);
+    return status;
+}
+
+demo_status_t app_runtime_open(app_runtime_t *runtime,
+                               const app_config_t *config) {
+    return app_runtime_open_with_allocator(runtime, config, malloc, free);
 }
 
 demo_status_t app_runtime_set_ops(app_runtime_t *runtime,
@@ -154,10 +185,12 @@ demo_status_t app_runtime_set_ops(app_runtime_t *runtime,
     app_runtime_state_t *state;
 
     if (runtime == NULL || ops == NULL) return DEMO_STATUS_INVALID_ARGUMENT;
-    state = runtime_state(runtime);
-    if (state->opened == 0 || ops->storage_append == NULL ||
+    state = runtime->state;
+    if (state == NULL || state->opened == 0 ||
+        ops->storage_append == NULL ||
         ops->mqtt_publish_sample == NULL || ops->can_send == NULL ||
-        ops->now_ms == NULL || ops->sleep_ms == NULL) {
+        ops->wall_now_ms == NULL || ops->monotonic_now_ms == NULL ||
+        ops->sleep_ms == NULL) {
         return DEMO_STATUS_INVALID_ARGUMENT;
     }
     state->ops = *ops;
@@ -171,13 +204,11 @@ demo_status_t app_runtime_process_one(app_runtime_t *runtime, int64_t now_ms) {
     app_runtime_state_t *state;
 
     if (runtime == NULL) return DEMO_STATUS_INVALID_ARGUMENT;
-    state = runtime_state(runtime);
-    if (state->opened == 0) return DEMO_STATUS_DISABLED;
-
+    state = runtime->state;
+    if (state == NULL || state->opened == 0) return DEMO_STATUS_DISABLED;
     status = adc_source_read(&state->adc, now_ms, &sample);
     if (status != DEMO_STATUS_OK) return status;
     runtime->stats.acquired++;
-
     status = state->ops.storage_append(state->ops.context,
                                        &state->storage, &sample);
     if (status != DEMO_STATUS_OK) {
@@ -185,27 +216,19 @@ demo_status_t app_runtime_process_one(app_runtime_t *runtime, int64_t now_ms) {
         return status;
     }
     runtime->stats.stored++;
-
     status = state->ops.mqtt_publish_sample(
         state->ops.context, &state->mqtt, state->topic,
         state->mqtt_qos, &sample);
-    if (status == DEMO_STATUS_OK) {
-        runtime->stats.mqtt_published++;
-    } else {
-        runtime->stats.mqtt_errors++;
-    }
-
+    if (status == DEMO_STATUS_OK) runtime->stats.mqtt_published++;
+    else runtime->stats.mqtt_errors++;
     status = can_encode_sensor_frames(&sample, frames);
     if (status == DEMO_STATUS_OK) {
         for (size_t index = 0U; index < 2U; ++index) {
             status = state->ops.can_send(
                 state->ops.context, &state->can, sample.sequence,
                 &frames[index]);
-            if (status == DEMO_STATUS_OK) {
-                runtime->stats.can_frames_sent++;
-            } else {
-                runtime->stats.can_errors++;
-            }
+            if (status == DEMO_STATUS_OK) runtime->stats.can_frames_sent++;
+            else runtime->stats.can_errors++;
         }
     } else {
         runtime->stats.can_errors++;
@@ -215,48 +238,53 @@ demo_status_t app_runtime_process_one(app_runtime_t *runtime, int64_t now_ms) {
 
 demo_status_t app_runtime_run_cycles(app_runtime_t *runtime, uint32_t cycles) {
     app_runtime_state_t *state;
-    int64_t first_ms;
+    int64_t initial_monotonic;
+    int64_t deadline;
     uint64_t last_offset;
 
     if (runtime == NULL || cycles < 1U || cycles > APP_RUNTIME_MAX_CYCLES) {
         return DEMO_STATUS_INVALID_ARGUMENT;
     }
-    state = runtime_state(runtime);
-    if (state->opened == 0) return DEMO_STATUS_INVALID_ARGUMENT;
-    first_ms = state->ops.now_ms(state->ops.context);
+    state = runtime->state;
+    if (state == NULL || state->opened == 0) {
+        return DEMO_STATUS_INVALID_ARGUMENT;
+    }
+    initial_monotonic = state->ops.monotonic_now_ms(state->ops.context);
+    if (initial_monotonic < 0) return DEMO_STATUS_IO_ERROR;
     last_offset = (uint64_t)(cycles - 1U) * state->sample_interval_ms;
     if (last_offset > (uint64_t)INT64_MAX ||
-        first_ms > INT64_MAX - (int64_t)last_offset) {
+        initial_monotonic > INT64_MAX - (int64_t)last_offset) {
         return DEMO_STATUS_CAPACITY_ERROR;
     }
+    deadline = initial_monotonic;
     for (uint32_t index = 0U; index < cycles; ++index) {
-        int64_t now_ms = first_ms +
-                         (int64_t)((uint64_t)index * state->sample_interval_ms);
-        demo_status_t status = app_runtime_process_one(runtime, now_ms);
+        int64_t wall_now = state->ops.wall_now_ms(state->ops.context);
+        demo_status_t status;
 
+        if (wall_now < 0) return DEMO_STATUS_IO_ERROR;
+        status = app_runtime_process_one(runtime, wall_now);
         if (status != DEMO_STATUS_OK) return status;
-        if (index + 1U < cycles) {
-            state->ops.sleep_ms(state->ops.context, state->sample_interval_ms);
+        if (index + 1U == cycles) break;
+        deadline += (int64_t)state->sample_interval_ms;
+        {
+            int64_t monotonic_now =
+                state->ops.monotonic_now_ms(state->ops.context);
+
+            if (monotonic_now < initial_monotonic) {
+                return DEMO_STATUS_FORMAT_ERROR;
+            }
+            if (monotonic_now < deadline) {
+                uint64_t remaining = (uint64_t)(deadline - monotonic_now);
+
+                if (remaining > UINT32_MAX) return DEMO_STATUS_CAPACITY_ERROR;
+                state->ops.sleep_ms(state->ops.context, (uint32_t)remaining);
+            }
         }
     }
     return DEMO_STATUS_OK;
 }
 
 demo_status_t app_runtime_close(app_runtime_t *runtime) {
-    demo_status_t result = DEMO_STATUS_OK;
-    demo_status_t status;
-    app_runtime_state_t *state;
-
     if (runtime == NULL) return DEMO_STATUS_INVALID_ARGUMENT;
-    state = runtime_state(runtime);
-    if (state->opened == 0) return DEMO_STATUS_OK;
-
-    status = can_sink_close(&state->can);
-    if (status != DEMO_STATUS_OK) result = status;
-    mqtt_sink_close(&state->mqtt);
-    status = storage_close(&state->storage);
-    if (status != DEMO_STATUS_OK && result == DEMO_STATUS_OK) result = status;
-    adc_source_close(&state->adc);
-    state->opened = 0;
-    return result;
+    return release_state(runtime);
 }

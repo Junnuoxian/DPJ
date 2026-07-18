@@ -8,8 +8,6 @@
 #include "demo_status.h"
 
 #define APP_RUNTIME_MAX_CYCLES 100000U
-#define APP_RUNTIME_PRIVATE_SIZE 1024U
-
 typedef struct app_runtime_stats {
     uint64_t acquired;
     uint64_t stored;
@@ -20,13 +18,15 @@ typedef struct app_runtime_stats {
     uint64_t can_errors;
 } app_runtime_stats_t;
 
+typedef struct app_runtime_state app_runtime_state_t;
+
 typedef struct app_runtime {
-    _Alignas(max_align_t) unsigned char private_state[APP_RUNTIME_PRIVATE_SIZE];
+    app_runtime_state_t *state;
     app_runtime_stats_t stats;
 } app_runtime_t;
 
 /* Initialize every runtime with this value before its first open or close. */
-#define APP_RUNTIME_INITIALIZER {{0}, {0}}
+#define APP_RUNTIME_INITIALIZER {NULL, {0}}
 
 demo_status_t app_runtime_open(app_runtime_t *runtime,
                                const app_config_t *config);

@@ -8,6 +8,8 @@
 
 **Tech Stack:** ISO C11, CMake 4.3.3, Ninja 1.12.1, Zig 0.14.1 as a project-local Windows C compiler, CTest, PowerShell 5.1+, JSON Lines, INI configuration.
 
+> **Post-review implementation note (updated 2026-07-19):** The final implementation supersedes older step text below where it differs. It uses 12 CTest tests, including a real-process Windows Unicode absolute-path regression, a strong `storage.cursor` bound to the final durable JSONL line, persistent MQTT/CAN append logs, sequence recovery across runtime restarts, and an independent reserved `publish_interval_ms` for a future broker-drain worker. The local storage cursor never represents a broker ACK.
+
 ## Global Constraints
 
 - Target hardware is Forlinx OKMX8MM-C V2.0 with NXP i.MX8M Mini; the eventual runtime is ARM64 Linux.
@@ -15,7 +17,7 @@
 - Preserve both reference projects unchanged; copy only listed portable files and record provenance in `reference-manifest.md`.
 - Keep `adc`, `can`, `daemon`, `device-info`, `device-register`, `device-settings`, `heart-beat`, `led`, `lte`, `mqtt`, `ota`, `rtc`, `uart`, `storage`, `modbus`, and `util` directories.
 - Disabled modules compile and return `DEMO_STATUS_DISABLED` without threads or hardware access.
-- Windows uses a deterministic six-channel source; defaults are 20 ms sampling and 10 s publishing.
+- Windows uses a deterministic six-channel source; sampling defaults to 20 ms. The configured 10 s publish interval is reserved for a future broker-drain worker and does not throttle the current pending-record sink.
 - Persist before MQTT/CAN; one output failure must not suppress the other output or delete stored data.
 - CAN defaults: 250 kbit/s metadata, 11-bit frames, `0x300`/`0x301`, three signed big-endian int16 values, DLC 8, bytes 6–7 zero.
 - Retain `0x400` lockout types 0–2 as an inactive codec template.
@@ -312,7 +314,7 @@ Expected: compile failure for missing `app_config.h` or unresolved `app_config_d
 model[0] != '\0'
 serial_number[0] != '\0'
 sample_interval_ms >= 1 && sample_interval_ms <= 60000
-publish_interval_ms >= sample_interval_ms && publish_interval_ms <= 3600000
+1 <= publish_interval_ms && publish_interval_ms <= 3600000
 storage_root[0] != '\0'
 mqtt_qos == 1
 can_bitrate == 250000 || can_bitrate == 500000
@@ -570,7 +572,7 @@ git commit -m "feat: encode and trace mine-truck CAN frames"
 
 ---
 
-### Task 6: Durable JSONL storage and CRC-protected upload cursor
+### Task 6: Durable JSONL storage and CRC-protected storage cursor
 
 **Files:**
 - Create: `modules/util/sample_json.h` / `sample_json.c`
@@ -905,7 +907,7 @@ Remove-Item -Recurse -Force -ErrorAction SilentlyContinue runtime-data
 (Get-Content runtime-data\can-trace.log).Count
 ```
 
-Expected: 5, 5, 10 and 9/9 tests pass.
+Expected: 5, 5, 10 and all 12/12 tests pass.
 
 ```powershell
 git add src/app_runtime.* src/main.c tests/test_app_runtime.c scripts/run-demo.ps1 CMakeLists.txt
@@ -954,7 +956,7 @@ README sections: four project goals; what Windows proves; what remains unverifie
 
 `protocol-guide.md` includes sample field widths/units/mask/quality; canonical JSON; topic rules; CAN byte table with signed int16 big-endian and x10 convention; inactive `0x400`; and rule that a final DBC/signal table changes only codec/tests.
 
-`acceptance-checklist.md` separates Windows clean build, 9/9 tests, 5/5/10 evidence, byte codec, cursor corruption, registry, doc check from unchecked board items: register map, RS485 CRC/timing, TF removal/full, broker TLS/account, CAN adapter/DBC/bitrate, restart/autostart, and 24-hour run.
+`acceptance-checklist.md` separates Windows clean build, 12/12 tests, 5/5/10 evidence, byte codec, cursor corruption, registry, doc check from unchecked board items: register map, RS485 CRC/timing, TF removal/full, broker TLS/account, CAN adapter/DBC/bitrate, restart/autostart, and 24-hour run.
 
 - [ ] **Step 5: Run checker and commit**
 
@@ -1020,7 +1022,7 @@ Expected: only the report is untracked and searches print no old server, databas
 
 - [ ] **Step 5: Write report and commit**
 
-Record actual timestamp/host, tool versions, 9/9 result, 5/5/10 counts, one redacted artifact example, hygiene result, and explicit unexecuted list: sensor, TF, broker, CAN hardware, ARM64, long run. List required inputs: sensor register map, cloud endpoint/auth/TLS, mine-truck DBC/signal table and bitrate, chosen CAN hardware, and permission for Linux/board use.
+Record actual timestamp/host, tool versions, current full CTest result, 5/5/10 counts, one redacted artifact example, hygiene result, and explicit unexecuted list: sensor, TF, broker, CAN hardware, ARM64, long run. List required inputs: sensor register map, cloud endpoint/auth/TLS, mine-truck DBC/signal table and bitrate, chosen CAN hardware, and permission for Linux/board use.
 
 ```powershell
 git add docs/windows-verification-report.md

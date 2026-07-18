@@ -4,6 +4,9 @@
 
 #include <stdio.h>
 #include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 #include "time_utils.h"
 
@@ -12,6 +15,17 @@ int64_t demo_time_now_ms(void) {
 
     if (timespec_get(&now, TIME_UTC) != TIME_UTC) return 0;
     return (int64_t)now.tv_sec * 1000LL + now.tv_nsec / 1000000L;
+}
+
+int64_t demo_time_monotonic_ms(void) {
+#ifdef _WIN32
+    return (int64_t)GetTickCount64();
+#else
+    struct timespec now;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return -1;
+    return (int64_t)now.tv_sec * 1000LL + now.tv_nsec / 1000000L;
+#endif
 }
 
 demo_status_t demo_time_utc_date(int64_t timestamp_ms, char output[9]) {

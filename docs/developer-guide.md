@@ -25,8 +25,8 @@ storage_append() ---- 失败：本周期结束，不伪造外部输出
 ## 模块职责
 
 - `adc`：通用采样源契约；当前只编译固定 seed 的 mock backend。
-- `storage`：日期目录、JSONL 追加、CRC32 上传游标、安全的最旧日期目录清理。
-- `mqtt`：生成受限 Topic/canonical JSON，当前 sink 是立即 flush 的本地 outbox。
+- `storage`：日期目录、canonical JSONL 追加、绑定最后持久行的强 CRC32 storage cursor、安全的最旧日期目录清理。
+- `mqtt`：生成受限 Topic/canonical JSON，当前 sink 是 durable flush 的本地 pending-record outbox。
 - `can`：纯函数 codec 产生标准帧，当前 sink 是本地 trace。
 - `device-settings`/`device-info`：配置外观层与设备身份只读访问。
 - `util`：有界 Base64、CRC16/CRC32、MD5 兼容函数、大端字节、文件系统、JSON、UTC 日期和日志工具。
@@ -44,7 +44,7 @@ storage_append() ---- 失败：本周期结束，不伪造外部输出
 | `app_runtime_t` | 公开 runtime 句柄；用 `APP_RUNTIME_INITIALIZER` 初始化，不要解析 `private_state`。 |
 | `app_runtime_ops_t` | 仅在 `app_runtime_internal.h` 的测试/适配层注入表；包含 storage/MQTT/CAN/clock/sleep 操作。 |
 | `adc_source_t` | mock 的随机状态、下一序号和 initialized 标志。 |
-| `storage_cursor_t` | 已确认序号与该 JSONL 行的 CRC32。 |
+| `storage_cursor_t` | 绑定最后持久 JSONL 行的 date/file/byte offset/sequence/line CRC；游标文件另有自身 CRC。 |
 | `storage_context_t` | 存储根、当前文件/UTC 日期、flush 计数和最小剩余字节。 |
 | `mqtt_sink_t` | 文件 sink 句柄和已发布计数；必须使用 `MQTT_SINK_INITIALIZER`。 |
 | `can_frame_t` | `uint32_t id`、`uint8_t dlc`、8 字节 `data`、`extended` 标志。 |
@@ -60,7 +60,7 @@ storage_append() ---- 失败：本周期结束，不伪造外部输出
 - `app_config_validate(config, error, capacity)`：校验必填项和数值范围。
 - `device_settings_load(...)`：调用 `app_config_load()` 的模块外观。
 - `device_info_model(config)`、`device_info_serial_number(config)`、`device_info_software_version(config)`：返回配置中的只读字符串；`config == NULL` 时返回 `NULL`。
-- `app_runtime_open(runtime, config)`：校验配置，初始化 mock ADC、storage、outbox 和 trace。
+- `app_runtime_open(runtime, config)`：校验配置，动态分配 C11 pimpl，先验证 storage cursor 并恢复 next sequence，再初始化 mock ADC、持久 outbox 和 trace；失败路径释放全部已开资源。
 - `app_runtime_process_one(runtime, now_ms)`：处理一个指定时间戳的采样。
 - `app_runtime_run_cycles(runtime, cycles)`：以 `sample_interval_ms` 运行 `1..100000` 个周期，并检查时间戳溢出。
 - `app_runtime_close(runtime)`：依次关闭 CAN、MQTT、storage 和 ADC；重复 close 安全。
@@ -71,15 +71,15 @@ storage_append() ---- 失败：本周期结束，不伪造外部输出
 
 - `adc_mock_initialize(source, seed)`、`adc_source_read(source, timestamp_ms, sample)`、`adc_source_close(source)`：mock 源生命周期；seed 必须非 0，close 后 read 返回 `DEMO_STATUS_DISABLED`。
 - `storage_open(context, root, min_free_bytes)`、`storage_append(context, sample)`、`storage_close(context)`：存储生命周期。
-- `storage_mark_uploaded(context, sequence, line_crc32)`、`storage_load_cursor(context, cursor)`：原子写入和 CRC 校验的上传游标；当前文件 MQTT sink 不会自动推进游标。
-- `storage_enforce_space(context)`：低于阈值时只删除存储根下最旧的 8 位日期目录。
+- `storage_load_cursor(context, cursor)`、`storage_next_sequence(context, next)`：验证与真实 JSONL 行绑定的 date/file/offset/sequence/line CRC，并恢复连续序号；这是 storage commit cursor，不是上传确认。
+- `storage_enforce_space(context)`：低于阈值时只删除存储根下最旧的安全 8 位日期目录；`storage_append()` 已在每次写前自动执行该门禁并保护当前/目标日期。
 - `storage_find_oldest_date(context, output)`：查找可安全清理的最旧日期目录。
 
 ### MQTT 与 CAN
 
 - `mqtt_build_topic(model, serial, output, capacity)`：生成有界 Topic；身份中禁止 `/ + # " \\` 和控制字符。
 - `mqtt_build_payload(sample, output, capacity, written)`：调用 canonical `sample_json_encode()`。
-- `mqtt_sink_file_open(sink, path)`、`mqtt_sink_publish_sample(sink, topic, qos, sample)`、`mqtt_sink_close(sink)`：文件 outbox 生命周期；只接受 QoS 1，每条立即 flush。
+- `mqtt_sink_file_open(sink, path)`、`mqtt_sink_publish_sample(sink, topic, qos, sample)`、`mqtt_sink_close(sink)`：durable pending record log 生命周期；只接受 QoS 1，持久追加、整行写入并 durable flush，close 返回 I/O 状态。
 - `can_encode_sensor_frames(sample, frames)`：只接受六通道全部有效的 sample，生成 `0x300/0x301`。
 - `can_encode_lockout(type, frame)`：生成未接入主流程的 `0x400`；只接受未定义业务语义的 type `0..2`。
 - `can_sink_initialize(sink)`、`can_sink_open(sink, path)`、`can_sink_send(sink, sequence, frame)`、`can_sink_close(sink)`：CAN trace 生命周期；两帧或序号切换时 flush。
@@ -111,7 +111,9 @@ storage_append() ---- 失败：本周期结束，不伪造外部输出
 
 ## 替换 mock sinks
 
-- **MQTT**：保留 `mqtt_build_topic()` 和 `mqtt_build_payload()`，实现一个使用配置 Broker/TLS/凭据的新 transport。只在 Broker 返回 QoS 1 PUBACK 后调用 `storage_mark_uploaded()`。不要恢复旧参考项目的 raw MQTT 全局 API。
+- **MQTT**：当前 outbox 只是 durable pending record log，没有 PUBACK/drain。未来 transport 使用配置 Broker/TLS/凭据并在真实 QoS 1 PUBACK 后维护独立的 broker-drain checkpoint；不得把 `storage.cursor` 当成网络确认，也不要恢复旧参考项目的 raw MQTT 全局 API。
+
+`publish_interval_ms` 仅为这个未来 broker-drain worker 保留；当前 runtime 每个成功持久化的 sample 都立即追加一条 pending record，不按该字段节流。
 - **CAN**：保留 `can_encode_sensor_frames()` 的纯 codec，新建 SocketCAN sink；只有 MCP2515/USB-CAN 已产生 `can0` 且 bitrate/DBC 被确认后才发送。
 - **Storage**：Linux 适配层先发现 `/run/media` 下的真实 TF 挂载点，再把结果传给 `storage_open()`；不硬编码分区目录名。
 
