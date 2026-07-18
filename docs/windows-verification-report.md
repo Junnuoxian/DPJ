@@ -1,6 +1,18 @@
 # Windows 清洁验证报告
 
-## 结论与边界
+## 当前检查点复验（2026-07-19）
+
+本节对应提交 `89c42ae3a5c8f37e40791ed0fea8a782d300f122`，分支为 `feature/sensor-gateway-demo`，正式工作目录为 `D:\BaiduNetdiskDownload\别人的\我的资源\项目一\OKMX8MM-Sensor-Gateway`。验证时间为 2026-07-19T01:48:06+08:00，主机 `JUNNUO`，Windows PowerShell 5.1.26100.8457。
+
+- 从不存在的 `build` 开始执行 `.\scripts\build-windows.ps1 -Test`：CMake 重新配置，Ninja 完成 100/100，CTest 报告 `100% tests passed, 0 tests failed out of 12`。
+- 第 12 项 `cli_unicode` 使用真实 Windows 进程、中文绝对配置文件路径和中文存储目录，验证命令行入口的 UTF-16→UTF-8 边界。
+- 从不存在的 `runtime-data` 开始执行 `.\scripts\run-demo.ps1 -Cycles 5`：摘要为 `acquired=5 stored=5 mqtt_published=5 can_frames_sent=10 storage_errors=0 mqtt_errors=0 can_errors=0`。
+- 独立解析产物：samples=5、MQTT=5、CAN=10；两类 JSON sequence 均为 0,1,2,3,4；CAN `0x300` 和 `0x301` 各 5 条。
+- `.\scripts\check-deliverables.ps1` 输出 `Deliverable check passed: 16 modules, 7 documents.`；Git 跟踪的 `.tools/build/runtime-data/test-output` 为 0，受控生产源码中的旧服务器和固定私网地址命中为 0。
+
+本次复验仍只证明 Windows mock、可恢复文件存储、durable MQTT pending log 和 CAN trace 编码路径。真实传感器/RS485、TF/SD 卡、MQTT broker/TLS/PUBACK、CAN 控制器/SocketCAN/矿车总线、ARM64、Linux、VM/QEMU、开发板、systemd 和长时间运行均未执行，也不在本节作成功声明。
+
+## 2026-07-17 历史验证记录
 
 本报告记录 `feature/sensor-gateway-demo` 在 Windows 上的一次全新验证。被验证提交为 `7a960fbf1ac4b603602c96f52c78ae3c57ce7d26`。清洁构建和 9 项 CTest 通过；从空 `runtime-data` 开始的 5-cycle Windows mock demo 产生 5 条存储 JSONL、5 条 MQTT outbox JSONL 和 10 条 CAN trace，程序报告三类输出错误均为 0。
 
